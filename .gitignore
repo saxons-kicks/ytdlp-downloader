@@ -26,3 +26,7 @@ cache/
 *.bundle.*
 *.bundle-min.*
 *.log
+
+
+# Forge Workbench private local context (appended)
+.forge-workbench/
