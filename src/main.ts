@@ -1,5 +1,6 @@
 import "./styles.css";
 import { api } from "./api";
+import { presetDescription, presetName, t, themeDisplayName, type I18nKey } from "./i18n";
 import type {
   AnalyzedUrl,
   AppConfig,
@@ -15,6 +16,7 @@ import type {
   FilenameTemplatePreset,
   FolderOrganization,
   HistoryEntry,
+  LanguageCode,
   LogEvent,
   MediaPreview,
   MediaToolOp,
@@ -44,15 +46,15 @@ type TabId = "download" | "queue" | "studio" | "history" | "cleanup" | "doctor" 
 type QueueFilter = "all" | "active" | "paused" | "completed" | "failed";
 type LogFilter = "all" | "cmd" | "error";
 
-const ALL_SPONSOR_CATS: { id: string; label: string }[] = [
-  { id: "sponsor", label: "Patrocinios" },
-  { id: "intro", label: "Intros" },
-  { id: "outro", label: "Outros / Creditos" },
-  { id: "selfpromo", label: "Autopromocao" },
-  { id: "interaction", label: "Pedir like/inscricao" },
-  { id: "preview", label: "Previas/Recap" },
-  { id: "music_offtopic", label: "Fora da musica" },
-];
+const ALL_SPONSOR_CAT_IDS = [
+  "sponsor",
+  "intro",
+  "outro",
+  "selfpromo",
+  "interaction",
+  "preview",
+  "music_offtopic",
+] as const;
 
 const ICONS: Record<TabId, string> = {
   download: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>`,
@@ -78,7 +80,6 @@ interface UiState {
   showShortcutsModal: boolean;
   commandXrayText: string | null;
 
-  // Download studio state
   urlInput: string;
   batchMode: boolean;
   batchInput: string;
@@ -101,10 +102,8 @@ interface UiState {
   clip: ClipSpec;
   showClipPanel: boolean;
 
-  // Queue filter
   queueFilter: QueueFilter;
 
-  // Local FFmpeg Studio state
   toolInputPath: string;
   toolOperation: MediaToolOp;
   toolAudioFormat: AudioFormat;
@@ -115,11 +114,9 @@ interface UiState {
   toolBusy: boolean;
   toolResult: MediaToolResult | null;
 
-  // History filter
   historySearch: string;
   historyPlatform: string;
 
-  // Cleanup state
   cleanupDir: string;
   cleanupCategory: CleanupCategory;
   cleanupScan: CleanupScanResult | null;
@@ -127,7 +124,6 @@ interface UiState {
   cleanupUseTrash: boolean;
   cleanupConfirmOpen: boolean;
 
-  // Doctor state
   doctor: DoctorReport | null;
   doctorBusy: string | null;
 }
@@ -202,6 +198,14 @@ const state: UiState = {
   doctorBusy: null,
 };
 
+function currentLang(): LanguageCode {
+  return state.config?.language === "pt-BR" ? "pt-BR" : "en";
+}
+
+function tr(key: I18nKey, params?: Record<string, string | number>): string {
+  return t(currentLang(), key, params);
+}
+
 let toastTimer: number | null = null;
 function updateToastDom() {
   const slot = document.getElementById("toast-slot");
@@ -227,16 +231,14 @@ function applyTheme(theme: ThemeName) {
   document.documentElement.setAttribute("data-theme", theme);
 }
 
+function applyLanguage(lang: LanguageCode) {
+  document.documentElement.setAttribute("lang", lang);
+}
+
 function cycleTheme(current: ThemeName): ThemeName {
   if (current === "dark") return "midnight";
   if (current === "midnight") return "light";
   return "dark";
-}
-
-function themeLabel(theme: ThemeName): string {
-  if (theme === "midnight") return "Meia-Noite";
-  if (theme === "light") return "Claro";
-  return "Escuro";
 }
 
 function buildCurrentRequest(overrideUrl?: string, thumbnailOnly = false): DownloadRequest {
@@ -299,7 +301,7 @@ async function handleUrlChanged(raw: string) {
 async function handleProbe() {
   const target = state.urlInput.trim();
   if (!target) {
-    showToast("Cole um link primeiro para pre-visualizar.");
+    showToast(tr("toast.pasteFirst"));
     return;
   }
   state.probing = true;
@@ -314,7 +316,7 @@ async function handleProbe() {
       isPlaylist: preview.isPlaylist,
       host: new URL(preview.url).host,
     };
-    showToast(`Detectado: ${preview.title}`);
+    showToast(tr("toast.detected", { title: preview.title }));
   } catch (err) {
     showToast(String(err));
   } finally {
@@ -329,7 +331,7 @@ async function handleStartDownload(thumbnailOnly = false) {
   if (state.batchMode && !thumbnailOnly) {
     const extracted = await api.extractBatchUrls(state.batchInput);
     if (extracted.length === 0) {
-      showToast("Nenhum link HTTP/HTTPS valido encontrado na lista.");
+      showToast(tr("toast.noBatchUrls"));
       return;
     }
     try {
@@ -338,7 +340,7 @@ async function handleStartDownload(thumbnailOnly = false) {
         extracted.map((e) => e.normalized),
         req,
       );
-      showToast(`${jobs.length} download(s) adicionados a fila!`);
+      showToast(tr("toast.batchAdded", { count: jobs.length }));
       state.batchInput = "";
       state.tab = "queue";
       render();
@@ -350,26 +352,26 @@ async function handleStartDownload(thumbnailOnly = false) {
 
   const target = state.urlInput.trim();
   if (!target) {
-    showToast("Cole um link de video, musica ou playlist.");
+    showToast(tr("toast.pasteLink"));
     return;
   }
   if (!thumbnailOnly && (!isValidTimestampInput(state.clip.startTime) || !isValidTimestampInput(state.clip.endTime))) {
-    showToast("Tempo de recorte invalido. Use MM:SS ou HH:MM:SS.");
+    showToast(tr("toast.badTime"));
     return;
   }
   if (!thumbnailOnly && !isValidPlaylistRange(state.playlistItems)) {
-    showToast("Intervalo de playlist invalido. Ex: 1-5,8");
+    showToast(tr("toast.badRange"));
     return;
   }
 
   try {
     const req = buildCurrentRequest(target, thumbnailOnly);
     await api.enqueueDownload(req, {
-      title: thumbnailOnly ? `[Capa] ${state.preview?.title ?? "Thumbnail"}` : state.preview?.title,
+      title: thumbnailOnly ? `[Cover] ${state.preview?.title ?? "Thumbnail"}` : state.preview?.title,
       uploader: state.preview?.uploader,
       thumbnail: state.preview?.thumbnail,
     });
-    showToast(thumbnailOnly ? "Download da capa em alta resolucao iniciado!" : "Download adicionado a fila!");
+    showToast(thumbnailOnly ? tr("toast.thumbStarted") : tr("toast.enqueued"));
     state.tab = "queue";
     render();
   } catch (err) {
@@ -379,7 +381,7 @@ async function handleStartDownload(thumbnailOnly = false) {
 
 async function handleShowCommandXray() {
   if (!state.config) return;
-  const target = state.urlInput.trim() || "https://www.youtube.com/watch?v=EXEMPLO";
+  const target = state.urlInput.trim() || "https://www.youtube.com/watch?v=EXAMPLE";
   try {
     state.commandXrayText = await api.previewCommand(buildCurrentRequest(target, false));
     render();
@@ -392,7 +394,7 @@ async function handleSaveUserPreset() {
   if (!state.config) return;
   const name = state.newPresetName.trim();
   if (!name) {
-    showToast("Digite um nome para o seu preset personalizado.");
+    showToast(tr("toast.presetNameReq"));
     return;
   }
   const preset: UserPreset = {
@@ -413,7 +415,7 @@ async function handleSaveUserPreset() {
   state.config = updated;
   state.newPresetName = "";
   state.activeUserPresetId = preset.id;
-  showToast(`Preset "${name}" salvo!`);
+  showToast(tr("toast.presetSaved", { name }));
   render();
 }
 
@@ -424,7 +426,7 @@ async function handleDeleteUserPreset(id: string) {
     userPresets: state.config.userPresets.filter((p) => p.id !== id),
   });
   if (state.activeUserPresetId === id) state.activeUserPresetId = null;
-  showToast("Preset personalizado removido.");
+  showToast(tr("toast.presetDeleted"));
   render();
 }
 
@@ -439,7 +441,7 @@ async function handlePickFolder(forCleanup = false) {
   } else if (state.config) {
     state.config = await api.saveConfig({ ...state.config, outputDir: picked });
     if (!state.cleanupDir) state.cleanupDir = picked;
-    showToast(`Pasta de destino atualizada: ${picked}`);
+    showToast(tr("toast.folderUpdated", { dir: picked }));
   }
   render();
 }
@@ -450,7 +452,7 @@ async function handleImportTxt() {
     if (!urls) return;
     state.batchMode = true;
     state.batchInput = urls.map((u) => u.normalized).join("\n");
-    showToast(`${urls.length} link(s) importados do arquivo .txt.`);
+    showToast(tr("toast.txtImported", { count: urls.length }));
     render();
   } catch (err) {
     showToast(String(err));
@@ -460,7 +462,7 @@ async function handleImportTxt() {
 async function handleRunCleanupScan() {
   const dir = state.cleanupDir || state.config?.outputDir || "";
   if (!dir) {
-    showToast("Escolha uma pasta para escanear.");
+    showToast(tr("toast.pickCleanupDir"));
     return;
   }
   state.cleanupDir = dir;
@@ -483,8 +485,8 @@ async function handleConfirmCleanupDelete() {
       Array.from(state.cleanupSelected),
       state.cleanupUseTrash,
     );
-    const modeLabel = res.usedTrash ? "enviado(s) para a Lixeira" : "removido(s) permanentemente";
-    showToast(`${res.deletedCount} arquivo(s) ${modeLabel} (${formatBytes(res.freedBytes)} liberados).`);
+    const modeLabel = res.usedTrash ? tr("cleanup.modeTrash") : tr("cleanup.modePerm");
+    showToast(tr("toast.cleanupDone", { count: res.deletedCount, mode: modeLabel, size: formatBytes(res.freedBytes) }));
     state.cleanupConfirmOpen = false;
     await handleRunCleanupScan();
   } catch (err) {
@@ -494,7 +496,7 @@ async function handleConfirmCleanupDelete() {
 
 async function handleRunMediaTool() {
   if (!state.toolInputPath.trim()) {
-    showToast("Selecione um arquivo de midia local primeiro.");
+    showToast(tr("toast.pickLocalMedia"));
     return;
   }
   state.toolBusy = true;
@@ -512,7 +514,7 @@ async function handleRunMediaTool() {
       gifWidth: state.toolGifWidth,
     });
     state.toolResult = res;
-    showToast("Processamento FFmpeg concluido!");
+    showToast(tr("toast.ffmpegDone"));
     if (state.config?.soundOnComplete) playCompletionChime();
   } catch (err) {
     showToast(String(err));
@@ -524,7 +526,7 @@ async function handleRunMediaTool() {
 
 async function refreshDoctor(silent = false) {
   if (!silent) {
-    state.doctorBusy = "Diagnosticando ambiente...";
+    state.doctorBusy = tr("doctor.loading");
     render();
   }
   try {
@@ -542,10 +544,10 @@ async function refreshDoctor(silent = false) {
 }
 
 function renderSidebarHealthMarkup(): string {
-  if (!state.doctor) return `<span style="color:var(--text-muted)">Verificando ambiente...</span>`;
+  if (!state.doctor) return `<span style="color:var(--text-muted)">${escapeHtml(tr("sidebar.checking"))}</span>`;
   return `
-    <span title="${escapeHtml(state.doctor.ytdlp.version ?? "Ausente")}"><i class="dot ${state.doctor.ytdlp.found ? "on" : "err"}"></i>yt-dlp</span>
-    <span title="${escapeHtml(state.doctor.ffmpeg.path ?? "Ausente")}"><i class="dot ${state.doctor.ffmpeg.found ? "on" : "err"}"></i>FFmpeg</span>
+    <span title="${escapeHtml(state.doctor.ytdlp.version ?? tr("doctor.missing"))}"><i class="dot ${state.doctor.ytdlp.found ? "on" : "err"}"></i>yt-dlp</span>
+    <span title="${escapeHtml(state.doctor.ffmpeg.path ?? tr("doctor.missing"))}"><i class="dot ${state.doctor.ffmpeg.found ? "on" : "err"}"></i>FFmpeg</span>
     <span title="${escapeHtml(state.doctor.jsRuntime.name)}"><i class="dot ${state.doctor.jsRuntime.found ? "on" : "off"}"></i>JS</span>
   `;
 }
@@ -557,15 +559,16 @@ function updateSidebarHealthDom() {
 
 function renderDownloadTab(): string {
   const cfg = state.config!;
+  const lang = currentLang();
   const presetCards = state.presets
     .map(
       (p) => `
       <button class="preset-card ${state.selectedPreset === p.id && !state.activeUserPresetId ? "selected" : ""}" data-preset="${p.id}">
         <div class="preset-top">
-          <span class="preset-name">${escapeHtml(p.name)}</span>
+          <span class="preset-name">${escapeHtml(presetName(lang, p.id, p.name))}</span>
           <span class="pill">${escapeHtml(p.badge)}</span>
         </div>
-        <span class="preset-desc">${escapeHtml(p.description)}</span>
+        <span class="preset-desc">${escapeHtml(presetDescription(lang, p.id, p.description))}</span>
       </button>`,
     )
     .join("");
@@ -578,10 +581,10 @@ function renderDownloadTab(): string {
           <span class="preset-name">${escapeHtml(up.name)}</span>
           <span style="display:flex;gap:4px;align-items:center;">
             <span class="pill ok">${escapeHtml(up.badge)}</span>
-            <button class="btn btn-sm" data-del-user-preset="${up.id}" style="padding:1px 6px;font-size:11px;" title="Excluir preset">x</button>
+            <button class="btn btn-sm" data-del-user-preset="${up.id}" style="padding:1px 6px;font-size:11px;" title="${escapeHtml(tr("presets.deleteTitle"))}">x</button>
           </span>
         </div>
-        <span class="preset-desc">Preset salvo por voce (${escapeHtml(up.containerMode)})</span>
+        <span class="preset-desc">${escapeHtml(tr("presets.userDesc", { mode: up.containerMode }))}</span>
       </div>`,
     )
     .join("");
@@ -590,12 +593,12 @@ function renderDownloadTab(): string {
     ? `
     <div class="banner">
       <div class="banner-text">
-        <strong>Link detectado no Clipboard (${escapeHtml(state.clipboardSuggestion.platformLabel)}):</strong>
+        <strong>${escapeHtml(tr("dl.clipDetected", { platform: state.clipboardSuggestion.platformLabel }))}</strong>
         ${escapeHtml(state.clipboardSuggestion.normalized)}
       </div>
       <div style="display:flex; gap:6px;">
-        <button class="btn btn-primary btn-sm" id="btn-use-clip">Usar link</button>
-        <button class="btn btn-sm" id="btn-dismiss-clip">Ignorar</button>
+        <button class="btn btn-primary btn-sm" id="btn-use-clip">${escapeHtml(tr("dl.useLink"))}</button>
+        <button class="btn btn-sm" id="btn-dismiss-clip">${escapeHtml(tr("dl.dismiss"))}</button>
       </div>
     </div>`
     : "";
@@ -621,30 +624,30 @@ function renderDownloadTab(): string {
     ? `
     <div class="card">
       <div class="card-title">
-        <span>Pre-visualizacao da Midia</span>
-        <div style="display:flex;gap:6px;align-items:center;">
-          ${state.preview.formats.length > 0 ? `<button class="btn btn-sm" id="btn-toggle-streams">${state.showStreamsTable ? "Ocultar Streams" : `Inspetor de Streams (${state.preview.formats.length})`}</button>` : ""}
-          <button class="btn btn-sm" id="btn-dl-thumb">Baixar so Capa JPG</button>
+        <span>${escapeHtml(tr("preview.title"))}</span>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          ${state.preview.formats.length > 0 ? `<button class="btn btn-sm" id="btn-toggle-streams">${escapeHtml(state.showStreamsTable ? tr("preview.hideStreams") : tr("preview.streamsBtn", { count: state.preview.formats.length }))}</button>` : ""}
+          <button class="btn btn-sm" id="btn-dl-thumb">${escapeHtml(tr("preview.dlThumb"))}</button>
           <span class="pill" style="background:${platformAccent(state.preview.platform)}22;color:${platformAccent(state.preview.platform)}">${escapeHtml(state.preview.platformLabel)}</span>
         </div>
       </div>
       <div class="preview-card">
         ${
           isSafeHttpUrl(state.preview.thumbnail)
-            ? `<img class="preview-thumb" src="${escapeHtml(state.preview.thumbnail!)}" alt="Capa do video" />`
-            : `<div class="preview-thumb" style="display:grid;place-items:center;color:var(--text-muted)">Sem capa</div>`
+            ? `<img class="preview-thumb" src="${escapeHtml(state.preview.thumbnail!)}" alt="Thumbnail" />`
+            : `<div class="preview-thumb" style="display:grid;place-items:center;color:var(--text-muted)">${escapeHtml(tr("preview.noThumb"))}</div>`
         }
         <div class="preview-meta">
           <h3>${escapeHtml(state.preview.title)}</h3>
           <div class="meta-row">
-            <span>Canal: <strong>${escapeHtml(state.preview.uploader)}</strong></span>
-            <span>Duracao: <strong>${formatDuration(state.preview.duration)}</strong></span>
-            ${state.preview.filesizeEstimate ? `<span>Tamanho est.: <strong>${formatBytes(state.preview.filesizeEstimate)}</strong></span>` : ""}
-            ${state.preview.isPlaylist ? `<span class="pill warn">Playlist (${state.preview.playlistCount} itens)</span>` : ""}
+            <span>${escapeHtml(tr("preview.channel"))} <strong>${escapeHtml(state.preview.uploader)}</strong></span>
+            <span>${escapeHtml(tr("preview.duration"))} <strong>${formatDuration(state.preview.duration)}</strong></span>
+            ${state.preview.filesizeEstimate ? `<span>${escapeHtml(tr("preview.estSize"))} <strong>${formatBytes(state.preview.filesizeEstimate)}</strong></span>` : ""}
+            ${state.preview.isPlaylist ? `<span class="pill warn">${escapeHtml(tr("preview.playlistCount", { count: state.preview.playlistCount }))}</span>` : ""}
           </div>
           ${
             state.preview.availableHeights.length > 0
-              ? `<div class="meta-row">Resolucoes: ${state.preview.availableHeights
+              ? `<div class="meta-row">${escapeHtml(tr("preview.resolutions"))} ${state.preview.availableHeights
                   .slice(0, 6)
                   .map((h) => `<span class="pill">${h}p</span>`)
                   .join(" ")}</div>`
@@ -652,14 +655,14 @@ function renderDownloadTab(): string {
           }
           ${
             state.formatIdOverride
-              ? `<div class="meta-row"><span class="pill ok">Stream travado: ${escapeHtml(state.formatIdOverride)}</span> <button class="btn btn-sm" id="btn-clear-fmt">Limpar</button></div>`
+              ? `<div class="meta-row"><span class="pill ok">${escapeHtml(tr("preview.lockedStream", { id: state.formatIdOverride }))}</span> <button class="btn btn-sm" id="btn-clear-fmt">${escapeHtml(tr("preview.clear"))}</button></div>`
               : ""
           }
           ${
             state.preview.chapters.length > 0
               ? `
               <div style="margin-top:6px;">
-                <small style="color:var(--text-muted);display:block;">Timeline de capitulos (clique para recortar):</small>
+                <small style="color:var(--text-muted);display:block;">${escapeHtml(tr("preview.chaptersHint"))}</small>
                 ${chapterTimeline}
                 <div class="chips">
                   ${state.preview.chapters
@@ -677,7 +680,7 @@ function renderDownloadTab(): string {
             state.showStreamsTable && state.preview.formats.length > 0
               ? `
               <div style="margin-top:10px;">
-                <small style="color:var(--text-muted);display:block;margin-bottom:6px;">Streams reais detectados (clique para selecionar formato especifico):</small>
+                <small style="color:var(--text-muted);display:block;margin-bottom:6px;">${escapeHtml(tr("preview.streamsHint"))}</small>
                 <div class="table-list">
                   ${state.preview.formats
                     .slice(0, 10)
@@ -687,7 +690,7 @@ function renderDownloadTab(): string {
                       <span><strong>#${escapeHtml(f.formatId)}</strong> • ${escapeHtml(f.resolution)}${f.fps ? `@${f.fps}fps` : ""} • ${escapeHtml(f.ext)} • v:${escapeHtml(f.vcodec)} / a:${escapeHtml(f.acodec)}</span>
                       <span style="display:flex;align-items:center;gap:8px;">
                         <span style="color:var(--text-muted)">${formatBytes(f.filesize)}</span>
-                        <button class="btn btn-sm" data-pick-format="${escapeHtml(f.acodec === "none" ? `${f.formatId}+bestaudio` : f.formatId)}">Usar</button>
+                        <button class="btn btn-sm" data-pick-format="${escapeHtml(f.acodec === "none" ? `${f.formatId}+bestaudio` : f.formatId)}">${escapeHtml(tr("preview.useStream"))}</button>
                       </span>
                     </div>`,
                     )
@@ -700,7 +703,7 @@ function renderDownloadTab(): string {
             state.preview.playlistEntries.length > 0
               ? `
               <div style="margin-top:10px;">
-                <small style="color:var(--text-muted);display:block;margin-bottom:6px;">Primeiros itens da playlist:</small>
+                <small style="color:var(--text-muted);display:block;margin-bottom:6px;">${escapeHtml(tr("preview.playlistItemsHint"))}</small>
                 <div class="table-list">
                   ${state.preview.playlistEntries
                     .slice(0, 5)
@@ -723,13 +726,13 @@ function renderDownloadTab(): string {
   return `
     <div class="page-header">
       <div>
-        <h2>Baixar Midia</h2>
-        <p>Cole ou arraste links de YouTube, Instagram, TikTok, X, Twitch, SoundCloud, Vimeo, Reddit e mais.</p>
+        <h2>${escapeHtml(tr("dl.title"))}</h2>
+        <p>${escapeHtml(tr("dl.subtitle"))}</p>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button class="btn btn-sm" id="btn-xray">Raio-X Comando</button>
-        <button class="btn btn-sm" id="btn-toggle-batch">${state.batchMode ? "Modo Link Unico" : "Modo Lista / Lote"}</button>
-        <button class="btn btn-sm" id="btn-import-txt">Importar .txt</button>
+        <button class="btn btn-sm" id="btn-xray">${escapeHtml(tr("dl.xray"))}</button>
+        <button class="btn btn-sm" id="btn-toggle-batch">${escapeHtml(state.batchMode ? tr("dl.modeSingle") : tr("dl.modeBatch"))}</button>
+        <button class="btn btn-sm" id="btn-import-txt">${escapeHtml(tr("dl.importTxt"))}</button>
       </div>
     </div>
 
@@ -737,35 +740,35 @@ function renderDownloadTab(): string {
 
     <div class="card">
       <div class="card-title">
-        <span>${state.batchMode ? "Lista de Links (um por linha)" : "Link do Video, Musica ou Playlist"}</span>
+        <span>${escapeHtml(state.batchMode ? tr("dl.batchCardTitle") : tr("dl.singleCardTitle"))}</span>
         <span id="analyzed-badge-slot">${analyzedBadge}</span>
       </div>
       ${
         state.batchMode
           ? `
-          <textarea id="batch-textarea" class="batch-area" placeholder="Cole varios links (um por linha)...">${escapeHtml(state.batchInput)}</textarea>
+          <textarea id="batch-textarea" class="batch-area" placeholder="${escapeHtml(tr("dl.batchPlaceholder"))}">${escapeHtml(state.batchInput)}</textarea>
           <div style="margin-top:10px;display:flex;justify-content:flex-end;gap:8px;">
-            <button class="btn btn-primary" id="btn-start-dl">Enfileirar Todos</button>
+            <button class="btn btn-primary" id="btn-start-dl">${escapeHtml(tr("dl.enqueueAll"))}</button>
           </div>`
           : `
           <div class="input-row">
-            <input id="url-input" class="url-input" type="text" value="${escapeHtml(state.urlInput)}" placeholder="https://www.youtube.com/watch?v=... ou cole de qualquer rede social (Ctrl+K)" />
-            <button class="btn" id="btn-probe" ${state.probing ? "disabled" : ""}>${state.probing ? "Consultando..." : "Pre-visualizar"}</button>
-            <button class="btn btn-primary" id="btn-start-dl">Baixar Agora</button>
+            <input id="url-input" class="url-input" type="text" value="${escapeHtml(state.urlInput)}" placeholder="${escapeHtml(tr("dl.urlPlaceholder"))}" />
+            <button class="btn" id="btn-probe" ${state.probing ? "disabled" : ""}>${escapeHtml(state.probing ? tr("dl.probing") : tr("dl.preview"))}</button>
+            <button class="btn btn-primary" id="btn-start-dl">${escapeHtml(tr("dl.downloadNow"))}</button>
           </div>`
       }
 
       <div style="margin-top:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <span style="font-size:12px;color:var(--text-muted);font-weight:600;">Salvar em:</span>
+        <span style="font-size:12px;color:var(--text-muted);font-weight:600;">${escapeHtml(tr("dl.saveTo"))}</span>
         <code class="path-code">${escapeHtml(cfg.outputDir)}</code>
-        <button class="btn btn-sm" id="btn-pick-folder">Alterar Pasta</button>
-        <button class="btn btn-sm" id="btn-open-outdir">Abrir Pasta</button>
+        <button class="btn btn-sm" id="btn-pick-folder">${escapeHtml(tr("dl.changeFolder"))}</button>
+        <button class="btn btn-sm" id="btn-open-outdir">${escapeHtml(tr("dl.openFolder"))}</button>
       </div>
       ${
         cfg.recentDirs.length > 1
           ? `
           <div class="chips" style="margin-top:8px;">
-            <span style="font-size:11.5px;color:var(--text-muted);align-self:center;">Recentes:</span>
+            <span style="font-size:11.5px;color:var(--text-muted);align-self:center;">${escapeHtml(tr("dl.recent"))}</span>
             ${cfg.recentDirs
               .map(
                 (dir) =>
@@ -781,8 +784,8 @@ function renderDownloadTab(): string {
 
     <div class="card">
       <div class="card-title">
-        <span>Presets Inteligentes (1 Clique)</span>
-        <button class="btn btn-sm" id="btn-toggle-clip">${state.showClipPanel ? "Ocultar Recorte & GIF" : "Recorte por Trecho / GIF"}</button>
+        <span>${escapeHtml(tr("presets.title"))}</span>
+        <button class="btn btn-sm" id="btn-toggle-clip">${escapeHtml(state.showClipPanel ? tr("presets.hideClip") : tr("presets.showClip"))}</button>
       </div>
       <div class="preset-grid">${presetCards}${userPresetCards}</div>
 
@@ -791,39 +794,39 @@ function renderDownloadTab(): string {
           ? `
           <div class="form-grid" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
             <div class="field">
-              <label>Modo de Saida</label>
+              <label>${escapeHtml(tr("custom.outputMode"))}</label>
               <select id="sel-container">
-                <option value="mp4_compatible" ${state.containerMode === "mp4_compatible" ? "selected" : ""}>MP4 Compativel (H.264 + AAC)</option>
-                <option value="mkv_original" ${state.containerMode === "mkv_original" ? "selected" : ""}>Qualidade Maxima Original (MKV)</option>
-                <option value="audio_only" ${state.containerMode === "audio_only" ? "selected" : ""}>Apenas Audio</option>
-                <option value="video_only" ${state.containerMode === "video_only" ? "selected" : ""}>Somente Video (sem audio)</option>
+                <option value="mp4_compatible" ${state.containerMode === "mp4_compatible" ? "selected" : ""}>${escapeHtml(tr("custom.mp4"))}</option>
+                <option value="mkv_original" ${state.containerMode === "mkv_original" ? "selected" : ""}>${escapeHtml(tr("custom.mkv"))}</option>
+                <option value="audio_only" ${state.containerMode === "audio_only" ? "selected" : ""}>${escapeHtml(tr("custom.audioOnly"))}</option>
+                <option value="video_only" ${state.containerMode === "video_only" ? "selected" : ""}>${escapeHtml(tr("custom.videoOnly"))}</option>
               </select>
             </div>
             <div class="field">
-              <label>Resolucao Maxima</label>
+              <label>${escapeHtml(tr("custom.maxRes"))}</label>
               <select id="sel-resolution">
-                <option value="best" ${state.resolution === "best" ? "selected" : ""}>Maxima disponivel (4K/8K)</option>
+                <option value="best" ${state.resolution === "best" ? "selected" : ""}>${escapeHtml(tr("custom.resBest"))}</option>
                 <option value="uhd2160" ${state.resolution === "uhd2160" ? "selected" : ""}>2160p (4K)</option>
                 <option value="qhd1440" ${state.resolution === "qhd1440" ? "selected" : ""}>1440p (2K)</option>
                 <option value="fhd1080" ${state.resolution === "fhd1080" ? "selected" : ""}>1080p (Full HD)</option>
-                <option value="hd720" ${state.resolution === "hd720" ? "selected" : ""}>720p (HD Leve)</option>
-                <option value="sd480" ${state.resolution === "sd480" ? "selected" : ""}>480p (Economico)</option>
+                <option value="hd720" ${state.resolution === "hd720" ? "selected" : ""}>720p (HD)</option>
+                <option value="sd480" ${state.resolution === "sd480" ? "selected" : ""}>480p (SD)</option>
               </select>
             </div>
             <div class="field">
-              <label>Formato de Audio</label>
+              <label>${escapeHtml(tr("custom.audioFormat"))}</label>
               <select id="sel-audio">
-                <option value="mp3" ${state.audioFormat === "mp3" ? "selected" : ""}>MP3 (Universal)</option>
+                <option value="mp3" ${state.audioFormat === "mp3" ? "selected" : ""}>MP3</option>
                 <option value="m4a" ${state.audioFormat === "m4a" ? "selected" : ""}>M4A (AAC)</option>
-                <option value="opus" ${state.audioFormat === "opus" ? "selected" : ""}>Opus (Leve)</option>
-                <option value="flac" ${state.audioFormat === "flac" ? "selected" : ""}>FLAC (Sem perda)</option>
-                <option value="wav" ${state.audioFormat === "wav" ? "selected" : ""}>WAV (Edicao)</option>
+                <option value="opus" ${state.audioFormat === "opus" ? "selected" : ""}>Opus</option>
+                <option value="flac" ${state.audioFormat === "flac" ? "selected" : ""}>FLAC (Lossless)</option>
+                <option value="wav" ${state.audioFormat === "wav" ? "selected" : ""}>WAV</option>
               </select>
             </div>
           </div>
           <div class="input-row" style="margin-top:12px;">
-            <input id="inp-new-preset" type="text" value="${escapeHtml(state.newPresetName)}" placeholder="Salvar configuracao atual como meu Preset (ex: Shorts 1080p)..." style="flex:1;" />
-            <button class="btn btn-sm" id="btn-save-user-preset">Salvar Meu Preset</button>
+            <input id="inp-new-preset" type="text" value="${escapeHtml(state.newPresetName)}" placeholder="${escapeHtml(tr("presets.savePlaceholder"))}" style="flex:1;" />
+            <button class="btn btn-sm" id="btn-save-user-preset">${escapeHtml(tr("presets.saveBtn"))}</button>
           </div>`
           : ""
       }
@@ -833,18 +836,18 @@ function renderDownloadTab(): string {
           ? `
           <div class="form-grid" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
             <div class="field">
-              <label>Comportamento para esta Playlist</label>
+              <label>${escapeHtml(tr("pl.behavior"))}</label>
               <select id="sel-pl-mode">
-                <option value="single_only" ${state.playlistMode !== "full_playlist" ? "selected" : ""}>Baixar apenas o video do link</option>
-                <option value="full_playlist" ${state.playlistMode === "full_playlist" ? "selected" : ""}>Baixar a playlist completa / intervalo</option>
+                <option value="single_only" ${state.playlistMode !== "full_playlist" ? "selected" : ""}>${escapeHtml(tr("pl.single"))}</option>
+                <option value="full_playlist" ${state.playlistMode === "full_playlist" ? "selected" : ""}>${escapeHtml(tr("pl.full"))}</option>
               </select>
             </div>
             <div class="field">
-              <label>Intervalo de itens (opcional, ex: 1-5,8)</label>
-              <input id="inp-pl-items" type="text" value="${escapeHtml(state.playlistItems)}" placeholder="Todos os itens" ${state.playlistMode !== "full_playlist" ? "disabled" : ""} />
+              <label>${escapeHtml(tr("pl.range"))}</label>
+              <input id="inp-pl-items" type="text" value="${escapeHtml(state.playlistItems)}" placeholder="${escapeHtml(tr("pl.allItems"))}" ${state.playlistMode !== "full_playlist" ? "disabled" : ""} />
             </div>
             <div class="toggle-row">
-              <div><strong>Subpasta por Playlist</strong><small>Salva em Destino/Nome da Playlist/</small></div>
+              <div><strong>${escapeHtml(tr("pl.subfolder"))}</strong><small>${escapeHtml(tr("pl.subfolderHint"))}</small></div>
               <input id="chk-pl-sub" type="checkbox" ${state.playlistSubfolder ? "checked" : ""} />
             </div>
           </div>`
@@ -857,15 +860,15 @@ function renderDownloadTab(): string {
           <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
             <div class="form-grid">
               <div class="toggle-row">
-                <div><strong>Recortar por Tempo</strong><small>Baixa apenas o trecho escolhido</small></div>
+                <div><strong>${escapeHtml(tr("clip.enable"))}</strong><small>${escapeHtml(tr("clip.enableHint"))}</small></div>
                 <input id="chk-clip-on" type="checkbox" ${state.clip.enabled ? "checked" : ""} />
               </div>
               <div class="field">
-                <label>Inicio (MM:SS ou HH:MM:SS)</label>
+                <label>${escapeHtml(tr("clip.start"))}</label>
                 <input id="inp-clip-start" type="text" value="${escapeHtml(state.clip.startTime)}" placeholder="00:15" />
               </div>
               <div class="field">
-                <label>Fim (ou atalho rapido)</label>
+                <label>${escapeHtml(tr("clip.end"))}</label>
                 <div style="display:flex;gap:4px;">
                   <input id="inp-clip-end" type="text" value="${escapeHtml(state.clip.endTime)}" placeholder="00:45" style="flex:1;min-width:85px;" />
                   <button class="btn btn-sm" data-clip-delta="15">+15s</button>
@@ -874,15 +877,15 @@ function renderDownloadTab(): string {
                 </div>
               </div>
               <div class="toggle-row">
-                <div><strong>Dividir por Capitulos</strong><small>Salva cada capitulo separado</small></div>
+                <div><strong>${escapeHtml(tr("clip.split"))}</strong><small>${escapeHtml(tr("clip.splitHint"))}</small></div>
                 <input id="chk-split-ch" type="checkbox" ${state.clip.splitChapters ? "checked" : ""} />
               </div>
               <div class="toggle-row">
-                <div><strong>Exportar como GIF</strong><small>Paleta otimizada via FFmpeg</small></div>
+                <div><strong>${escapeHtml(tr("clip.gif"))}</strong><small>${escapeHtml(tr("clip.gifHint"))}</small></div>
                 <input id="chk-gif" type="checkbox" ${state.clip.exportGif ? "checked" : ""} />
               </div>
               <div class="field">
-                <label>GIF FPS / Largura (px)</label>
+                <label>${escapeHtml(tr("clip.gifDims"))}</label>
                 <div style="display:flex;gap:6px;">
                   <input id="inp-gif-fps" type="number" min="5" max="30" value="${state.clip.gifFps}" style="width:76px;" />
                   <input id="inp-gif-width" type="number" min="240" max="1280" value="${state.clip.gifWidth}" style="flex:1;" />
@@ -908,7 +911,7 @@ function renderQueueCardsMarkup(): string {
   });
 
   return filtered.length === 0
-    ? `<div class="card empty-state">Nenhum item nesta visao da fila.</div>`
+    ? `<div class="card empty-state">${escapeHtml(tr("queue.empty"))}</div>`
     : `<div class="job-list">
         ${filtered
           .map((j) => {
@@ -944,26 +947,26 @@ function renderQueueCardsMarkup(): string {
                   </div>
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  ${isActive ? `<button class="btn btn-sm" data-pause-job="${j.id}">Pausar</button>` : ""}
-                  ${isActive ? `<button class="btn btn-danger btn-sm" data-cancel-job="${j.id}">Cancelar</button>` : ""}
-                  ${j.status === "paused" ? `<button class="btn btn-primary btn-sm" data-resume-job="${j.id}">Retomar</button>` : ""}
-                  ${j.status === "failed" || j.status === "cancelled" ? `<button class="btn btn-sm" data-retry-job="${j.id}">Tentar de novo</button>` : ""}
-                  ${j.finalFile ? `<button class="btn btn-primary btn-sm" data-open-file="${escapeHtml(j.finalFile)}">Abrir</button>` : ""}
-                  ${j.finalFile ? `<button class="btn btn-sm" data-send-studio="${escapeHtml(j.finalFile)}">Estudio</button>` : ""}
-                  <button class="btn btn-sm" data-open-folder="${escapeHtml(j.finalFile ?? j.outputDir)}">Pasta</button>
-                  <button class="btn btn-sm" data-remove-job="${j.id}">Remover</button>
+                  ${isActive ? `<button class="btn btn-sm" data-pause-job="${j.id}">${escapeHtml(tr("queue.pause"))}</button>` : ""}
+                  ${isActive ? `<button class="btn btn-danger btn-sm" data-cancel-job="${j.id}">${escapeHtml(tr("queue.cancel"))}</button>` : ""}
+                  ${j.status === "paused" ? `<button class="btn btn-primary btn-sm" data-resume-job="${j.id}">${escapeHtml(tr("queue.resume"))}</button>` : ""}
+                  ${j.status === "failed" || j.status === "cancelled" ? `<button class="btn btn-sm" data-retry-job="${j.id}">${escapeHtml(tr("queue.retry"))}</button>` : ""}
+                  ${j.finalFile ? `<button class="btn btn-primary btn-sm" data-open-file="${escapeHtml(j.finalFile)}">${escapeHtml(tr("queue.open"))}</button>` : ""}
+                  ${j.finalFile ? `<button class="btn btn-sm" data-send-studio="${escapeHtml(j.finalFile)}">${escapeHtml(tr("queue.studio"))}</button>` : ""}
+                  <button class="btn btn-sm" data-open-folder="${escapeHtml(j.finalFile ?? j.outputDir)}">${escapeHtml(tr("queue.folder"))}</button>
+                  <button class="btn btn-sm" data-remove-job="${j.id}">${escapeHtml(tr("queue.remove"))}</button>
                 </div>
               </div>
               <div class="progress-track">
                 <div class="progress-fill ${fillClass}" style="width:${Math.min(100, Math.max(0, j.percent))}%"></div>
               </div>
-              <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-muted);">
+              <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-muted);flex-wrap:wrap;gap:6px;">
                 <span>${j.percent.toFixed(1)}% ${j.downloaded ? `(${escapeHtml(j.downloaded)} / ${escapeHtml(j.total)})` : ""}</span>
-                <span>${j.speed ? `Velocidade: ${escapeHtml(j.speed)}` : ""} ${j.eta ? `• ETA: ${escapeHtml(j.eta)}` : ""}</span>
+                <span>${j.speed ? `${escapeHtml(tr("queue.speed"))} ${escapeHtml(j.speed)}` : ""} ${j.eta ? `• ETA: ${escapeHtml(j.eta)}` : ""}</span>
               </div>
               ${
                 j.error
-                  ? `<div class="error-box"><strong>${escapeHtml(j.error.title)}:</strong> ${escapeHtml(j.error.message)}<br/><small>Dica: ${escapeHtml(j.error.suggestion)}</small></div>`
+                  ? `<div class="error-box"><strong>${escapeHtml(j.error.title)}:</strong> ${escapeHtml(j.error.message)}<br/><small>${escapeHtml(tr("queue.tip"))} ${escapeHtml(j.error.suggestion)}</small></div>`
                   : ""
               }
             </div>`;
@@ -974,30 +977,30 @@ function renderQueueCardsMarkup(): string {
 
 function renderQueueTab(): string {
   const filters: { id: QueueFilter; label: string }[] = [
-    { id: "all", label: "Todos" },
-    { id: "active", label: "Ativos" },
-    { id: "paused", label: "Pausados" },
-    { id: "completed", label: "Concluidos" },
-    { id: "failed", label: "Erros/Cancelados" },
+    { id: "all", label: tr("queue.filterAll") },
+    { id: "active", label: tr("queue.filterActive") },
+    { id: "paused", label: tr("queue.filterPaused") },
+    { id: "completed", label: tr("queue.filterCompleted") },
+    { id: "failed", label: tr("queue.filterFailed") },
   ];
   return `
     <div class="page-header">
       <div>
-        <h2>Fila de Downloads (Persistente)</h2>
-        <p>Pause e retome de onde parou (--continue), filtre por status ou tente novamente em lote.</p>
+        <h2>${escapeHtml(tr("queue.title"))}</h2>
+        <p>${escapeHtml(tr("queue.subtitle"))}</p>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <button class="btn btn-sm" id="btn-pause-all">Pausar Tudo</button>
-        <button class="btn btn-sm" id="btn-resume-all">Retomar Pausados</button>
-        <button class="btn btn-sm" id="btn-retry-all">Tentar Erros</button>
-        <button class="btn btn-sm" id="btn-clear-finished">Limpar Concluidos</button>
+        <button class="btn btn-sm" id="btn-pause-all">${escapeHtml(tr("queue.pauseAll"))}</button>
+        <button class="btn btn-sm" id="btn-resume-all">${escapeHtml(tr("queue.resumeAll"))}</button>
+        <button class="btn btn-sm" id="btn-retry-all">${escapeHtml(tr("queue.retryAll"))}</button>
+        <button class="btn btn-sm" id="btn-clear-finished">${escapeHtml(tr("queue.clearDone"))}</button>
       </div>
     </div>
     <div class="chips">
       ${filters
         .map(
           (f) =>
-            `<button class="btn btn-sm ${state.queueFilter === f.id ? "active-pill" : ""}" data-qfilter="${f.id}">${f.label}</button>`,
+            `<button class="btn btn-sm ${state.queueFilter === f.id ? "active-pill" : ""}" data-qfilter="${f.id}">${escapeHtml(f.label)}</button>`,
         )
         .join("")}
     </div>
@@ -1009,27 +1012,27 @@ function renderStudioTab(): string {
   return `
     <div class="page-header">
       <div>
-        <h2>Estudio FFmpeg Local</h2>
-        <p>Converta, comprima para WhatsApp, extraia audio, recorte ou crie GIFs a partir de arquivos ja salvos no seu PC.</p>
+        <h2>${escapeHtml(tr("studio.title"))}</h2>
+        <p>${escapeHtml(tr("studio.subtitle"))}</p>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-title">Arquivo Local & Operacao</div>
+      <div class="card-title">${escapeHtml(tr("studio.cardTitle"))}</div>
       <div class="input-row">
-        <input id="inp-tool-file" class="url-input" type="text" value="${escapeHtml(state.toolInputPath)}" placeholder="Selecione um video ou audio local (.mp4, .mkv, .webm, .mov, .mp3...)" />
-        <button class="btn" id="btn-pick-media">Escolher Arquivo</button>
+        <input id="inp-tool-file" class="url-input" type="text" value="${escapeHtml(state.toolInputPath)}" placeholder="${escapeHtml(tr("studio.filePlaceholder"))}" />
+        <button class="btn" id="btn-pick-media">${escapeHtml(tr("studio.pickFile"))}</button>
       </div>
 
       <div class="form-grid" style="margin-top:14px;">
         <div class="field">
-          <label>Operacao</label>
+          <label>${escapeHtml(tr("studio.operation"))}</label>
           <select id="sel-tool-op">
-            <option value="compress_whatsapp" ${state.toolOperation === "compress_whatsapp" ? "selected" : ""}>Comprimir para WhatsApp / Discord (MP4 H.264 720p)</option>
-            <option value="extract_audio" ${state.toolOperation === "extract_audio" ? "selected" : ""}>Extrair Audio (MP3 / M4A / FLAC / WAV / OPUS)</option>
-            <option value="trim_clip" ${state.toolOperation === "trim_clip" ? "selected" : ""}>Recortar Trecho (Inicio -> Fim)</option>
-            <option value="convert_gif" ${state.toolOperation === "convert_gif" ? "selected" : ""}>Converter Video/Trecho para GIF Otimizado</option>
-            <option value="remux_mp4" ${state.toolOperation === "remux_mp4" ? "selected" : ""}>Remuxar instantaneo para MP4 (sem perda)</option>
+            <option value="compress_whatsapp" ${state.toolOperation === "compress_whatsapp" ? "selected" : ""}>${escapeHtml(tr("studio.opWhatsapp"))}</option>
+            <option value="extract_audio" ${state.toolOperation === "extract_audio" ? "selected" : ""}>${escapeHtml(tr("studio.opExtractAudio"))}</option>
+            <option value="trim_clip" ${state.toolOperation === "trim_clip" ? "selected" : ""}>${escapeHtml(tr("studio.opTrim"))}</option>
+            <option value="convert_gif" ${state.toolOperation === "convert_gif" ? "selected" : ""}>${escapeHtml(tr("studio.opGif"))}</option>
+            <option value="remux_mp4" ${state.toolOperation === "remux_mp4" ? "selected" : ""}>${escapeHtml(tr("studio.opRemux"))}</option>
           </select>
         </div>
 
@@ -1037,7 +1040,7 @@ function renderStudioTab(): string {
           state.toolOperation === "extract_audio"
             ? `
           <div class="field">
-            <label>Formato de Audio</label>
+            <label>${escapeHtml(tr("custom.audioFormat"))}</label>
             <select id="sel-tool-audio">
               <option value="mp3" ${state.toolAudioFormat === "mp3" ? "selected" : ""}>MP3</option>
               <option value="m4a" ${state.toolAudioFormat === "m4a" ? "selected" : ""}>M4A (AAC)</option>
@@ -1053,11 +1056,11 @@ function renderStudioTab(): string {
           state.toolOperation === "trim_clip" || state.toolOperation === "convert_gif"
             ? `
           <div class="field">
-            <label>Inicio (MM:SS)</label>
+            <label>${escapeHtml(tr("studio.startLabel"))}</label>
             <input id="inp-tool-start" type="text" value="${escapeHtml(state.toolStart)}" placeholder="00:05" />
           </div>
           <div class="field">
-            <label>Fim (MM:SS)</label>
+            <label>${escapeHtml(tr("studio.endLabel"))}</label>
             <input id="inp-tool-end" type="text" value="${escapeHtml(state.toolEnd)}" placeholder="00:20" />
           </div>`
             : ""
@@ -1067,7 +1070,7 @@ function renderStudioTab(): string {
           state.toolOperation === "convert_gif"
             ? `
           <div class="field">
-            <label>GIF FPS / Largura (px)</label>
+            <label>${escapeHtml(tr("clip.gifDims"))}</label>
             <div style="display:flex;gap:6px;">
               <input id="inp-tool-fps" type="number" min="5" max="30" value="${state.toolGifFps}" style="width:76px;" />
               <input id="inp-tool-width" type="number" min="240" max="1280" value="${state.toolGifWidth}" style="flex:1;" />
@@ -1079,7 +1082,7 @@ function renderStudioTab(): string {
 
       <div style="margin-top:14px;display:flex;justify-content:flex-end;">
         <button class="btn btn-primary" id="btn-run-tool" ${state.toolBusy ? "disabled" : ""}>
-          ${state.toolBusy ? "Processando com FFmpeg..." : "Executar Transformacao"}
+          ${escapeHtml(state.toolBusy ? tr("studio.processing") : tr("studio.run"))}
         </button>
       </div>
     </div>
@@ -1089,13 +1092,13 @@ function renderStudioTab(): string {
         ? `
       <div class="card">
         <div class="card-title">
-          <span>Resultado Pronto</span>
+          <span>${escapeHtml(tr("studio.resultReady"))}</span>
           <span class="pill ok">${formatBytes(state.toolResult.outputSizeBytes)}</span>
         </div>
         <div style="font-size:13px;word-break:break-all;margin-bottom:10px;">${escapeHtml(state.toolResult.outputPath)}</div>
-        <div style="display:flex;gap:8px;">
-          <button class="btn btn-primary btn-sm" data-open-file="${escapeHtml(state.toolResult.outputPath)}">Abrir Arquivo</button>
-          <button class="btn btn-sm" data-open-folder="${escapeHtml(state.toolResult.outputPath)}">Abrir Pasta</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-primary btn-sm" data-open-file="${escapeHtml(state.toolResult.outputPath)}">${escapeHtml(tr("studio.openFile"))}</button>
+          <button class="btn btn-sm" data-open-folder="${escapeHtml(state.toolResult.outputPath)}">${escapeHtml(tr("dl.openFolder"))}</button>
         </div>
       </div>`
         : ""
@@ -1116,7 +1119,7 @@ function renderHistoryListMarkup(): string {
   });
 
   return filtered.length === 0
-    ? `<div class="card empty-state">Nenhum registro encontrado no historico.</div>`
+    ? `<div class="card empty-state">${escapeHtml(tr("history.empty"))}</div>`
     : `<div class="table-list">
         ${filtered
           .map(
@@ -1130,16 +1133,16 @@ function renderHistoryListMarkup(): string {
                   <span class="pill">${escapeHtml(h.preset)}</span>
                   ${h.isPlaylist ? `<span class="pill warn">Playlist</span>` : ""}
                 </div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
+                <div class="job-url">
                   ${escapeHtml(h.uploader)} • ${formatDateShort(h.createdAt)} • ${formatBytes(h.fileSizeBytes)}
                 </div>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                ${h.filePath ? `<button class="btn btn-primary btn-sm" data-open-file="${escapeHtml(h.filePath)}">Abrir</button>` : ""}
-                ${h.filePath ? `<button class="btn btn-sm" data-send-studio="${escapeHtml(h.filePath)}">Estudio</button>` : ""}
-                <button class="btn btn-sm" data-open-folder="${escapeHtml(h.filePath ?? h.outputDir)}">Pasta</button>
-                <button class="btn btn-sm" data-redownload="${escapeHtml(h.url)}">${h.isPlaylist ? "Sincronizar" : "Baixar de novo"}</button>
-                <button class="btn btn-sm" data-del-hist="${h.id}">Excluir</button>
+                ${h.filePath ? `<button class="btn btn-primary btn-sm" data-open-file="${escapeHtml(h.filePath)}">${escapeHtml(tr("queue.open"))}</button>` : ""}
+                ${h.filePath ? `<button class="btn btn-sm" data-send-studio="${escapeHtml(h.filePath)}">${escapeHtml(tr("queue.studio"))}</button>` : ""}
+                <button class="btn btn-sm" data-open-folder="${escapeHtml(h.filePath ?? h.outputDir)}">${escapeHtml(tr("queue.folder"))}</button>
+                <button class="btn btn-sm" data-redownload="${escapeHtml(h.url)}">${escapeHtml(h.isPlaylist ? tr("history.sync") : tr("history.redownload"))}</button>
+                <button class="btn btn-sm" data-del-hist="${h.id}">${escapeHtml(tr("history.delete"))}</button>
               </div>
             </div>
           </div>`,
@@ -1153,23 +1156,23 @@ function renderHistoryTab(): string {
   return `
     <div class="page-header">
       <div>
-        <h2>Historico & Estatisticas</h2>
-        <p>Todos os downloads concluidos com busca, re-download rapido e envio direto para o Estudio FFmpeg.</p>
+        <h2>${escapeHtml(tr("history.title"))}</h2>
+        <p>${escapeHtml(tr("history.subtitle"))}</p>
       </div>
-      <button class="btn btn-danger btn-sm" id="btn-clear-history">Limpar Historico</button>
+      <button class="btn btn-danger btn-sm" id="btn-clear-history">${escapeHtml(tr("history.clear"))}</button>
     </div>
 
     <div class="stats-grid">
-      <div class="stat-card"><small>Total de Downloads</small><strong>${stats.totalCount}</strong></div>
-      <div class="stat-card"><small>Volume Total Baixado</small><strong>${formatBytes(stats.totalBytes)}</strong></div>
-      <div class="stat-card"><small>Plataforma Mais Usada</small><strong>${escapeHtml(stats.topPlatform)}</strong></div>
+      <div class="stat-card"><small>${escapeHtml(tr("history.statTotal"))}</small><strong>${stats.totalCount}</strong></div>
+      <div class="stat-card"><small>${escapeHtml(tr("history.statVolume"))}</small><strong>${formatBytes(stats.totalBytes)}</strong></div>
+      <div class="stat-card"><small>${escapeHtml(tr("history.statTop"))}</small><strong>${escapeHtml(stats.topPlatform)}</strong></div>
     </div>
 
     <div class="card">
       <div class="input-row">
-        <input id="inp-hist-search" class="url-input" type="text" value="${escapeHtml(state.historySearch)}" placeholder="Buscar por titulo, canal ou URL..." />
+        <input id="inp-hist-search" class="url-input" type="text" value="${escapeHtml(state.historySearch)}" placeholder="${escapeHtml(tr("history.searchPlaceholder"))}" />
         <select id="sel-hist-platform">
-          <option value="all" ${state.historyPlatform === "all" ? "selected" : ""}>Todas plataformas</option>
+          <option value="all" ${state.historyPlatform === "all" ? "selected" : ""}>${escapeHtml(tr("history.allPlatforms"))}</option>
           <option value="youtube" ${state.historyPlatform === "youtube" ? "selected" : ""}>YouTube</option>
           <option value="instagram" ${state.historyPlatform === "instagram" ? "selected" : ""}>Instagram</option>
           <option value="tiktok" ${state.historyPlatform === "tiktok" ? "selected" : ""}>TikTok</option>
@@ -1196,27 +1199,27 @@ function renderCleanupTab(): string {
   return `
     <div class="page-header">
       <div>
-        <h2>Limpeza Segura</h2>
-        <p>Visualize antes de apagar, recupere espaco de temporarios (.part, .ytdl, fragmentos) e envie para a Lixeira.</p>
+        <h2>${escapeHtml(tr("cleanup.title"))}</h2>
+        <p>${escapeHtml(tr("cleanup.subtitle"))}</p>
       </div>
     </div>
 
     <div class="card">
       <div class="form-grid">
         <div class="field field-wide">
-          <label>Pasta alvo</label>
+          <label>${escapeHtml(tr("cleanup.targetDir"))}</label>
           <div class="input-row">
             <input id="inp-clean-dir" class="url-input" type="text" value="${escapeHtml(dir)}" />
-            <button class="btn" id="btn-clean-pick">Escolher Pasta</button>
+            <button class="btn" id="btn-clean-pick">${escapeHtml(tr("cleanup.pickFolder"))}</button>
           </div>
         </div>
         <div class="field">
-          <label>Categoria</label>
+          <label>${escapeHtml(tr("cleanup.category"))}</label>
           <select id="sel-clean-cat">
-            <option value="temporaries" ${state.cleanupCategory === "temporaries" ? "selected" : ""}>Temporarios quebrados (.part, .ytdl, fragmentos)</option>
-            <option value="videos" ${state.cleanupCategory === "videos" ? "selected" : ""}>Apenas Videos (.mp4, .mkv, .webm)</option>
-            <option value="audios" ${state.cleanupCategory === "audios" ? "selected" : ""}>Apenas Audios (.mp3, .m4a, .opus, .flac)</option>
-            <option value="all" ${state.cleanupCategory === "all" ? "selected" : ""}>Todas as Midias + Temporarios</option>
+            <option value="temporaries" ${state.cleanupCategory === "temporaries" ? "selected" : ""}>${escapeHtml(tr("cleanup.catTemp"))}</option>
+            <option value="videos" ${state.cleanupCategory === "videos" ? "selected" : ""}>${escapeHtml(tr("cleanup.catVideos"))}</option>
+            <option value="audios" ${state.cleanupCategory === "audios" ? "selected" : ""}>${escapeHtml(tr("cleanup.catAudios"))}</option>
+            <option value="all" ${state.cleanupCategory === "all" ? "selected" : ""}>${escapeHtml(tr("cleanup.catAll"))}</option>
           </select>
         </div>
       </div>
@@ -1224,9 +1227,9 @@ function renderCleanupTab(): string {
       <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
         <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
           <input id="chk-clean-trash" type="checkbox" ${state.cleanupUseTrash ? "checked" : ""} />
-          Enviar para a Lixeira do sistema (recomendado)
+          ${escapeHtml(tr("cleanup.useTrash"))}
         </label>
-        <button class="btn btn-primary" id="btn-clean-scan">Escanear Pasta (Previa)</button>
+        <button class="btn btn-primary" id="btn-clean-scan">${escapeHtml(tr("cleanup.scan"))}</button>
       </div>
     </div>
 
@@ -1235,30 +1238,30 @@ function renderCleanupTab(): string {
         ? `
       <div class="card">
         <div class="card-title">
-          <span>${scan.files.length} arquivo(s) encontrados — ${state.cleanupSelected.size} selecionado(s) (${formatBytes(selectedBytes)})</span>
-          <div style="display:flex;gap:8px;">
-            <button class="btn btn-sm" id="btn-clean-all">Marcar Todos</button>
-            <button class="btn btn-sm" id="btn-clean-none">Desmarcar</button>
+          <span>${escapeHtml(tr("cleanup.foundSummary", { total: scan.files.length, selected: state.cleanupSelected.size, size: formatBytes(selectedBytes) }))}</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-sm" id="btn-clean-all">${escapeHtml(tr("cleanup.selectAll"))}</button>
+            <button class="btn btn-sm" id="btn-clean-none">${escapeHtml(tr("cleanup.selectNone"))}</button>
             <button class="btn btn-danger btn-sm" id="btn-clean-ask" ${state.cleanupSelected.size === 0 ? "disabled" : ""}>
-              ${state.cleanupUseTrash ? "Mover para Lixeira" : "Apagar Permanentemente"}
+              ${escapeHtml(state.cleanupUseTrash ? tr("cleanup.moveTrash") : tr("cleanup.deletePerm"))}
             </button>
           </div>
         </div>
         ${
           state.cleanupConfirmOpen
             ? `
-            <div class="error-box" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
-              <span>Confirmar exclusao de <strong>${state.cleanupSelected.size} arquivo(s)</strong> (${formatBytes(selectedBytes)}) ${state.cleanupUseTrash ? "para a Lixeira" : "PERMANENTEMENTE"}?</span>
+            <div class="error-box" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span>${escapeHtml(tr("cleanup.confirmText", { count: state.cleanupSelected.size, size: formatBytes(selectedBytes), mode: state.cleanupUseTrash ? tr("cleanup.modeTrash") : tr("cleanup.modePerm") }))}</span>
               <div style="display:flex;gap:6px;">
-                <button class="btn btn-danger btn-sm" id="btn-clean-confirm">Confirmar Agora</button>
-                <button class="btn btn-sm" id="btn-clean-cancel">Cancelar</button>
+                <button class="btn btn-danger btn-sm" id="btn-clean-confirm">${escapeHtml(tr("cleanup.confirmNow"))}</button>
+                <button class="btn btn-sm" id="btn-clean-cancel">${escapeHtml(tr("queue.cancel"))}</button>
               </div>
             </div>`
             : ""
         }
         ${
           scan.files.length === 0
-            ? `<div class="empty-state">Nenhum arquivo correspondente nesta pasta. Tudo limpo!</div>`
+            ? `<div class="empty-state">${escapeHtml(tr("cleanup.empty"))}</div>`
             : `<div class="table-list">
                 ${scan.files
                   .map(
@@ -1287,13 +1290,13 @@ function renderDoctorTab(): string {
   return `
     <div class="page-header">
       <div>
-        <h2>Doctor & Dependencias</h2>
-        <p>Diagnostico completo do ambiente e instalacao/atualizacao em 1 clique.</p>
+        <h2>${escapeHtml(tr("doctor.title"))}</h2>
+        <p>${escapeHtml(tr("doctor.subtitle"))}</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn" id="btn-doc-refresh" ${state.doctorBusy ? "disabled" : ""}>Re-verificar</button>
-        <button class="btn btn-primary" id="btn-doc-ytdlp" ${state.doctorBusy ? "disabled" : ""}>Instalar / Atualizar yt-dlp</button>
-        <button class="btn" id="btn-doc-ffmpeg" ${state.doctorBusy ? "disabled" : ""}>Instalar FFmpeg</button>
+        <button class="btn" id="btn-doc-refresh" ${state.doctorBusy ? "disabled" : ""}>${escapeHtml(tr("doctor.refresh"))}</button>
+        <button class="btn btn-primary" id="btn-doc-ytdlp" ${state.doctorBusy ? "disabled" : ""}>${escapeHtml(tr("doctor.installYtdlp"))}</button>
+        <button class="btn" id="btn-doc-ffmpeg" ${state.doctorBusy ? "disabled" : ""}>${escapeHtml(tr("doctor.installFfmpeg"))}</button>
       </div>
     </div>
 
@@ -1305,29 +1308,29 @@ function renderDoctorTab(): string {
       <div class="doctor-grid">
         ${tools
           .map(
-            (t) => `
+            (tool) => `
           <div class="card">
             <div class="card-title">
-              <span>${escapeHtml(t.name)}</span>
-              <span class="pill ${t.found ? "ok" : "err"}">${t.found ? "OK" : "AUSENTE"}</span>
+              <span>${escapeHtml(tool.name)}</span>
+              <span class="pill ${tool.found ? "ok" : "err"}">${tool.found ? "OK" : escapeHtml(tr("doctor.missing"))}</span>
             </div>
-            <div style="font-size:12.5px;margin-bottom:6px;"><strong>Versao:</strong> ${escapeHtml(t.version ?? "—")}</div>
-            <div style="font-size:11.5px;color:var(--text-muted);word-break:break-all;margin-bottom:6px;">${escapeHtml(t.path ?? "Nao localizado")}</div>
-            <div style="font-size:12px;color:var(--text-muted);">${escapeHtml(t.note)}</div>
+            <div style="font-size:12.5px;margin-bottom:6px;"><strong>${escapeHtml(tr("doctor.version"))}</strong> ${escapeHtml(tool.version ?? "—")}</div>
+            <div style="font-size:11.5px;color:var(--text-muted);word-break:break-all;margin-bottom:6px;">${escapeHtml(tool.path ?? tr("doctor.notFound"))}</div>
+            <div style="font-size:12px;color:var(--text-muted);">${escapeHtml(tool.note)}</div>
           </div>`,
           )
           .join("")}
         <div class="card">
           <div class="card-title">
-            <span>Pasta de Destino & Disco</span>
-            <span class="pill ${d.outputDirWritable ? "ok" : "err"}">${d.outputDirWritable ? "GRAVAVEL" : "SEM PERMISSAO"}</span>
+            <span>${escapeHtml(tr("doctor.folderCard"))}</span>
+            <span class="pill ${d.outputDirWritable ? "ok" : "err"}">${escapeHtml(d.outputDirWritable ? tr("doctor.writable") : tr("doctor.noWrite"))}</span>
           </div>
           <div style="font-size:12px;word-break:break-all;margin-bottom:6px;">${escapeHtml(d.outputDir)}</div>
-          <div style="font-size:12.5px;"><strong>Espaco livre:</strong> ${formatBytes(d.freeDiskBytes)}</div>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Sistema: ${escapeHtml(d.osLabel)}</div>
+          <div style="font-size:12.5px;"><strong>${escapeHtml(tr("doctor.freeSpace"))}</strong> ${formatBytes(d.freeDiskBytes)}</div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">${escapeHtml(tr("doctor.system"))} ${escapeHtml(d.osLabel)}</div>
         </div>
       </div>`
-        : `<div class="card empty-state">Carregando diagnostico...</div>`
+        : `<div class="card empty-state">${escapeHtml(tr("doctor.loading"))}</div>`
     }
   `;
 }
@@ -1337,54 +1340,54 @@ function renderSettingsTab(): string {
   return `
     <div class="page-header">
       <div>
-        <h2>Configuracoes Persistentes</h2>
-        <p>Salvas automaticamente no diretorio padrao do sistema operacional.</p>
+        <h2>${escapeHtml(tr("settings.title"))}</h2>
+        <p>${escapeHtml(tr("settings.subtitle"))}</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-sm" id="btn-export-backup">Exportar Backup</button>
-        <button class="btn btn-sm" id="btn-import-backup">Importar Backup</button>
-        <button class="btn btn-sm" id="btn-clear-archive">Limpar Anti-Duplicata</button>
-        <button class="btn btn-primary" id="btn-save-settings">Salvar Configuracoes</button>
+        <button class="btn btn-sm" id="btn-export-backup">${escapeHtml(tr("settings.export"))}</button>
+        <button class="btn btn-sm" id="btn-import-backup">${escapeHtml(tr("settings.import"))}</button>
+        <button class="btn btn-sm" id="btn-clear-archive">${escapeHtml(tr("settings.clearArchive"))}</button>
+        <button class="btn btn-primary" id="btn-save-settings">${escapeHtml(tr("settings.save"))}</button>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-title">Midia, Legendas & SponsorBlock</div>
+      <div class="card-title">${escapeHtml(tr("settings.secMedia"))}</div>
       <div class="form-grid">
         <div class="toggle-row">
-          <div><strong>SponsorBlock</strong><small>Pula segmentos escolhidos abaixo</small></div>
+          <div><strong>${escapeHtml(tr("settings.sponsor"))}</strong><small>${escapeHtml(tr("settings.sponsorHint"))}</small></div>
           <input id="cfg-sponsor" type="checkbox" ${cfg.sponsorBlock ? "checked" : ""} />
         </div>
         <div class="toggle-row">
-          <div><strong>Legendas Embutidas</strong><small>Baixa e embute legendas no video</small></div>
+          <div><strong>${escapeHtml(tr("settings.subs"))}</strong><small>${escapeHtml(tr("settings.subsHint"))}</small></div>
           <input id="cfg-subs" type="checkbox" ${cfg.subtitles ? "checked" : ""} />
         </div>
         <div class="toggle-row">
-          <div><strong>Legendas Automaticas (YT)</strong><small>Inclui legendas geradas automaticamente</small></div>
+          <div><strong>${escapeHtml(tr("settings.autoSubs"))}</strong><small>${escapeHtml(tr("settings.autoSubsHint"))}</small></div>
           <input id="cfg-autosubs" type="checkbox" ${cfg.autoSubtitles ? "checked" : ""} />
         </div>
         <div class="toggle-row">
-          <div><strong>Salvar Legenda .SRT Externa</strong><small>Salva arquivo .srt ao lado do video</small></div>
+          <div><strong>${escapeHtml(tr("settings.srt"))}</strong><small>${escapeHtml(tr("settings.srtHint"))}</small></div>
           <input id="cfg-srt" type="checkbox" ${cfg.keepExternalSrt ? "checked" : ""} />
         </div>
         <div class="toggle-row">
-          <div><strong>Metadados, Capa e Capitulos</strong><small>Embute thumbnail JPG e tags</small></div>
+          <div><strong>${escapeHtml(tr("settings.meta"))}</strong><small>${escapeHtml(tr("settings.metaHint"))}</small></div>
           <input id="cfg-meta" type="checkbox" ${cfg.embedMetadata ? "checked" : ""} />
         </div>
         <div class="toggle-row">
-          <div><strong>Anti-Duplicata (Archive)</strong><small>Nao baixa de novo videos ja salvos</small></div>
+          <div><strong>${escapeHtml(tr("settings.archive"))}</strong><small>${escapeHtml(tr("settings.archiveHint"))}</small></div>
           <input id="cfg-archive" type="checkbox" ${cfg.useDownloadArchive ? "checked" : ""} />
         </div>
       </div>
 
       <div style="margin-top:12px;">
-        <label style="font-size:12px;font-weight:600;color:var(--text-muted);display:block;margin-bottom:6px;">Categorias do SponsorBlock:</label>
+        <label style="font-size:12px;font-weight:600;color:var(--text-muted);display:block;margin-bottom:6px;">${escapeHtml(tr("settings.sponsorCats"))}</label>
         <div class="chips">
-          ${ALL_SPONSOR_CATS.map(
+          ${ALL_SPONSOR_CAT_IDS.map(
             (cat) => `
             <label class="chip" style="display:inline-flex;align-items:center;gap:5px;">
-              <input type="checkbox" data-sponsor-cat="${cat.id}" ${cfg.sponsorBlockCategories.includes(cat.id) ? "checked" : ""} />
-              <span>${cat.label}</span>
+              <input type="checkbox" data-sponsor-cat="${cat}" ${cfg.sponsorBlockCategories.includes(cat) ? "checked" : ""} />
+              <span>${escapeHtml(tr(`sponsor.${cat}` as I18nKey))}</span>
             </label>`,
           ).join("")}
         </div>
@@ -1392,101 +1395,108 @@ function renderSettingsTab(): string {
     </div>
 
     <div class="card">
-      <div class="card-title">Nomenclatura, Pastas & Rede</div>
+      <div class="card-title">${escapeHtml(tr("settings.secPaths"))}</div>
       <div class="form-grid">
         <div class="field">
-          <label>Padrao de Nome do Arquivo</label>
-          <select id="cfg-tpl">
-            <option value="uploader_title" ${cfg.filenameTemplate === "uploader_title" ? "selected" : ""}>Canal - Titulo (Padrao)</option>
-            <option value="title_uploader" ${cfg.filenameTemplate === "title_uploader" ? "selected" : ""}>Titulo (Canal)</option>
-            <option value="date_uploader_title" ${cfg.filenameTemplate === "date_uploader_title" ? "selected" : ""}>Data - Canal - Titulo</option>
-            <option value="title_only" ${cfg.filenameTemplate === "title_only" ? "selected" : ""}>Somente Titulo</option>
-            <option value="custom" ${cfg.filenameTemplate === "custom" ? "selected" : ""}>Template Customizado yt-dlp</option>
+          <label>${escapeHtml(tr("settings.language"))}</label>
+          <select id="cfg-language">
+            <option value="en" ${cfg.language === "en" ? "selected" : ""}>English (Default)</option>
+            <option value="pt-BR" ${cfg.language === "pt-BR" ? "selected" : ""}>Portugues (Brasil)</option>
           </select>
         </div>
         <div class="field">
-          <label>Template Customizado (se escolhido)</label>
+          <label>${escapeHtml(tr("settings.tpl"))}</label>
+          <select id="cfg-tpl">
+            <option value="uploader_title" ${cfg.filenameTemplate === "uploader_title" ? "selected" : ""}>${escapeHtml(tr("settings.tplUploaderTitle"))}</option>
+            <option value="title_uploader" ${cfg.filenameTemplate === "title_uploader" ? "selected" : ""}>${escapeHtml(tr("settings.tplTitleUploader"))}</option>
+            <option value="date_uploader_title" ${cfg.filenameTemplate === "date_uploader_title" ? "selected" : ""}>${escapeHtml(tr("settings.tplDateUploaderTitle"))}</option>
+            <option value="title_only" ${cfg.filenameTemplate === "title_only" ? "selected" : ""}>${escapeHtml(tr("settings.tplTitleOnly"))}</option>
+            <option value="custom" ${cfg.filenameTemplate === "custom" ? "selected" : ""}>${escapeHtml(tr("settings.tplCustom"))}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>${escapeHtml(tr("settings.tplCustomLabel"))}</label>
           <input id="cfg-tpl-custom" type="text" value="${escapeHtml(cfg.customFilenameTemplate)}" placeholder="%(title)s [%(id)s].%(ext)s" />
         </div>
         <div class="field">
-          <label>Organizacao de Subpastas</label>
+          <label>${escapeHtml(tr("settings.folderOrg"))}</label>
           <select id="cfg-folder-org">
-            <option value="flat" ${cfg.folderOrganization === "flat" ? "selected" : ""}>Direto na pasta de destino</option>
-            <option value="by_platform" ${cfg.folderOrganization === "by_platform" ? "selected" : ""}>Separar por Plataforma (YouTube/, TikTok/...)</option>
-            <option value="by_channel" ${cfg.folderOrganization === "by_channel" ? "selected" : ""}>Separar por Canal / Autor</option>
+            <option value="flat" ${cfg.folderOrganization === "flat" ? "selected" : ""}>${escapeHtml(tr("settings.orgFlat"))}</option>
+            <option value="by_platform" ${cfg.folderOrganization === "by_platform" ? "selected" : ""}>${escapeHtml(tr("settings.orgPlatform"))}</option>
+            <option value="by_channel" ${cfg.folderOrganization === "by_channel" ? "selected" : ""}>${escapeHtml(tr("settings.orgChannel"))}</option>
           </select>
         </div>
         <div class="field">
-          <label>Idiomas de Legenda</label>
+          <label>${escapeHtml(tr("settings.subLangs"))}</label>
           <input id="cfg-sub-langs" type="text" value="${escapeHtml(cfg.subtitleLangs)}" placeholder="pt,en.*" />
         </div>
         <div class="field">
-          <label>Limite de Banda (ex: 5M, 500K ou vazio = ilimitado)</label>
-          <input id="cfg-rate-limit" type="text" value="${escapeHtml(cfg.rateLimit)}" placeholder="Ilimitado" />
+          <label>${escapeHtml(tr("settings.rateLimit"))}</label>
+          <input id="cfg-rate-limit" type="text" value="${escapeHtml(cfg.rateLimit)}" placeholder="${escapeHtml(tr("settings.unlimited"))}" />
         </div>
         <div class="field">
-          <label>Proxy HTTP / SOCKS5 (opcional)</label>
-          <input id="cfg-proxy" type="text" value="${escapeHtml(cfg.proxyUrl)}" placeholder="http://127.0.0.1:8080 ou socks5://..." />
+          <label>${escapeHtml(tr("settings.proxy"))}</label>
+          <input id="cfg-proxy" type="text" value="${escapeHtml(cfg.proxyUrl)}" placeholder="http://127.0.0.1:8080 or socks5://..." />
         </div>
         <div class="field">
-          <label>Cookies do Navegador (+18 / Privados / Anti-bot)</label>
+          <label>${escapeHtml(tr("settings.cookies"))}</label>
           <select id="cfg-cookies">
             ${(["none", "chrome", "edge", "firefox", "brave", "opera", "vivaldi"] as CookiesBrowser[])
               .map(
                 (b) =>
-                  `<option value="${b}" ${cfg.cookiesBrowser === b ? "selected" : ""}>${b === "none" ? "Desativado" : b.toUpperCase()}</option>`,
+                  `<option value="${b}" ${cfg.cookiesBrowser === b ? "selected" : ""}>${b === "none" ? escapeHtml(tr("settings.disabled")) : b.toUpperCase()}</option>`,
               )
               .join("")}
           </select>
         </div>
         <div class="field">
-          <label>Politica Padrao de Playlist</label>
+          <label>${escapeHtml(tr("settings.plPolicy"))}</label>
           <select id="cfg-pl-mode">
-            <option value="ask" ${cfg.playlistMode === "ask" ? "selected" : ""}>Sempre perguntar / padrao video unico</option>
-            <option value="single_only" ${cfg.playlistMode === "single_only" ? "selected" : ""}>Sempre baixar apenas 1 video</option>
-            <option value="full_playlist" ${cfg.playlistMode === "full_playlist" ? "selected" : ""}>Sempre baixar playlist completa</option>
+            <option value="ask" ${cfg.playlistMode === "ask" ? "selected" : ""}>${escapeHtml(tr("settings.plAsk"))}</option>
+            <option value="single_only" ${cfg.playlistMode === "single_only" ? "selected" : ""}>${escapeHtml(tr("settings.plSingle"))}</option>
+            <option value="full_playlist" ${cfg.playlistMode === "full_playlist" ? "selected" : ""}>${escapeHtml(tr("settings.plFull"))}</option>
           </select>
         </div>
         <div class="field">
-          <label>Downloads Simultaneos (1 a 5)</label>
+          <label>${escapeHtml(tr("settings.concurrent"))}</label>
           <input id="cfg-concurrent" type="number" min="1" max="5" value="${cfg.maxConcurrentDownloads}" />
         </div>
         <div class="field">
-          <label>Tema Visual</label>
+          <label>${escapeHtml(tr("settings.themeLabel"))}</label>
           <select id="cfg-theme">
-            <option value="dark" ${cfg.theme === "dark" ? "selected" : ""}>Escuro (Studio Dark)</option>
-            <option value="midnight" ${cfg.theme === "midnight" ? "selected" : ""}>Meia-Noite (OLED Violet)</option>
-            <option value="light" ${cfg.theme === "light" ? "selected" : ""}>Claro (Studio Light)</option>
+            <option value="dark" ${cfg.theme === "dark" ? "selected" : ""}>${escapeHtml(tr("theme.dark"))}</option>
+            <option value="midnight" ${cfg.theme === "midnight" ? "selected" : ""}>${escapeHtml(tr("theme.midnight"))}</option>
+            <option value="light" ${cfg.theme === "light" ? "selected" : ""}>${escapeHtml(tr("theme.light"))}</option>
           </select>
         </div>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-title">Comportamento Desktop & Automacao</div>
+      <div class="card-title">${escapeHtml(tr("settings.secDesktop"))}</div>
       <div class="form-grid">
         <div class="toggle-row">
-          <div><strong>Modo Radar de Clipboard</strong><small>Detecta links de midia copiados</small></div>
+          <div><strong>${escapeHtml(tr("settings.radar"))}</strong><small>${escapeHtml(tr("settings.radarHint"))}</small></div>
           <input id="cfg-radar" type="checkbox" ${cfg.clipboardRadar ? "checked" : ""} />
         </div>
         <div class="toggle-row">
-          <div><strong>Auto-Enfileirar no Radar</strong><small>Baixa automaticamente links detectados</small></div>
+          <div><strong>${escapeHtml(tr("settings.radarAuto"))}</strong><small>${escapeHtml(tr("settings.radarAutoHint"))}</small></div>
           <input id="cfg-radar-auto" type="checkbox" ${cfg.radarAutoQueue ? "checked" : ""} />
         </div>
         <div class="toggle-row">
-          <div><strong>Minimizar para Bandeja ao Fechar</strong><small>Mantem downloads ativos ao clicar no X</small></div>
+          <div><strong>${escapeHtml(tr("settings.tray"))}</strong><small>${escapeHtml(tr("settings.trayHint"))}</small></div>
           <input id="cfg-tray" type="checkbox" ${cfg.closeToTray ? "checked" : ""} />
         </div>
         <div class="toggle-row">
-          <div><strong>Abrir Pasta ao Concluir</strong><small>Abre o Explorer ao terminar um download</small></div>
+          <div><strong>${escapeHtml(tr("settings.openDone"))}</strong><small>${escapeHtml(tr("settings.openDoneHint"))}</small></div>
           <input id="cfg-open-done" type="checkbox" ${cfg.openFolderOnComplete ? "checked" : ""} />
         </div>
         <div class="toggle-row">
-          <div><strong>Som Discreto ao Concluir</strong><small>Toca um aviso sonoro suave ao terminar</small></div>
+          <div><strong>${escapeHtml(tr("settings.sound"))}</strong><small>${escapeHtml(tr("settings.soundHint"))}</small></div>
           <input id="cfg-sound" type="checkbox" ${cfg.soundOnComplete ? "checked" : ""} />
         </div>
         <div class="toggle-row">
-          <div><strong>Nomes Seguros (ASCII)</strong><small>Remove caracteres problematicos no nome</small></div>
+          <div><strong>${escapeHtml(tr("settings.restrict"))}</strong><small>${escapeHtml(tr("settings.restrictHint"))}</small></div>
           <input id="cfg-restrict" type="checkbox" ${cfg.restrictFilenames ? "checked" : ""} />
         </div>
       </div>
@@ -1505,7 +1515,7 @@ function logMatchesFilter(ev: LogEvent): boolean {
 function renderLogLinesMarkup(): string {
   const filtered = state.logs.filter(logMatchesFilter).slice(-250);
   if (filtered.length === 0) {
-    return `<div style="color:#64748b">Aguardando ou nenhuma linha corresponde ao filtro atual...</div>`;
+    return `<div style="color:#64748b">${escapeHtml(tr("log.empty"))}</div>`;
   }
   return filtered
     .map((l) => `<div class="log-line-${escapeHtml(l.level)}">[${escapeHtml(l.timestamp)}] ${escapeHtml(l.text)}</div>`)
@@ -1518,13 +1528,13 @@ function renderModalsMarkup(): string {
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal-card">
           <div class="card-title" style="margin:0;">
-            <span>Raio-X do Comando yt-dlp</span>
-            <button class="btn btn-sm" id="btn-close-modal">Fechar (Esc)</button>
+            <span>${escapeHtml(tr("modal.xrayTitle"))}</span>
+            <button class="btn btn-sm" id="btn-close-modal">${escapeHtml(tr("modal.close"))}</button>
           </div>
-          <p style="margin:0;font-size:12.5px;color:var(--text-muted);">Este e exatamente o comando que o PulseDL montou com suas configuracoes atuais:</p>
+          <p style="margin:0;font-size:12.5px;color:var(--text-muted);">${escapeHtml(tr("modal.xrayDesc"))}</p>
           <div class="code-box">${escapeHtml(state.commandXrayText)}</div>
           <div style="display:flex;justify-content:flex-end;gap:8px;">
-            <button class="btn btn-primary btn-sm" id="btn-copy-xray">Copiar Comando</button>
+            <button class="btn btn-primary btn-sm" id="btn-copy-xray">${escapeHtml(tr("modal.copyCmd"))}</button>
           </div>
         </div>
       </div>`;
@@ -1534,15 +1544,15 @@ function renderModalsMarkup(): string {
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal-card">
           <div class="card-title" style="margin:0;">
-            <span>Atalhos de Teclado — PulseDL v2.1</span>
-            <button class="btn btn-sm" id="btn-close-modal">Fechar (Esc)</button>
+            <span>${escapeHtml(tr("modal.shortcutsTitle"))}</span>
+            <button class="btn btn-sm" id="btn-close-modal">${escapeHtml(tr("modal.close"))}</button>
           </div>
           <div class="table-list">
-            <div class="file-row"><span>Navegar entre as 7 abas</span><span class="kbd">Ctrl + 1 .. 7</span></div>
-            <div class="file-row"><span>Focar campo de link rapidamente</span><span class="kbd">Ctrl + K</span></div>
-            <div class="file-row"><span>Expandir / Recolher Log ao Vivo</span><span class="kbd">Ctrl + L</span></div>
-            <div class="file-row"><span>Abrir guia de atalhos</span><span class="kbd">Shift + ?</span></div>
-            <div class="file-row"><span>Fechar modais</span><span class="kbd">Esc</span></div>
+            <div class="file-row"><span>${escapeHtml(tr("modal.scNav"))}</span><span class="kbd">Ctrl + 1 .. 7</span></div>
+            <div class="file-row"><span>${escapeHtml(tr("modal.scUrl"))}</span><span class="kbd">Ctrl + K</span></div>
+            <div class="file-row"><span>${escapeHtml(tr("modal.scLog"))}</span><span class="kbd">Ctrl + L</span></div>
+            <div class="file-row"><span>${escapeHtml(tr("modal.scHelp"))}</span><span class="kbd">Shift + ?</span></div>
+            <div class="file-row"><span>${escapeHtml(tr("modal.scEsc"))}</span><span class="kbd">Esc</span></div>
           </div>
         </div>
       </div>`;
@@ -1554,6 +1564,7 @@ function render() {
   const root = document.getElementById("app");
   if (!root || !state.config) return;
 
+  const lang = currentLang();
   const prevScroll = document.querySelector<HTMLElement>(".main-scroll")?.scrollTop ?? 0;
   const activeCount = state.jobs.filter(
     (j) => j.status === "queued" || j.status === "downloading" || j.status === "post_processing",
@@ -1585,13 +1596,13 @@ function render() {
   }
 
   const navItems: { id: TabId; label: string }[] = [
-    { id: "download", label: "Baixar" },
-    { id: "queue", label: "Fila" },
-    { id: "studio", label: "Estudio FFmpeg" },
-    { id: "history", label: "Historico" },
-    { id: "cleanup", label: "Limpeza Segura" },
-    { id: "doctor", label: "Doctor & Deps" },
-    { id: "settings", label: "Configuracoes" },
+    { id: "download", label: tr("nav.download") },
+    { id: "queue", label: tr("nav.queue") },
+    { id: "studio", label: tr("nav.studio") },
+    { id: "history", label: tr("nav.history") },
+    { id: "cleanup", label: tr("nav.cleanup") },
+    { id: "doctor", label: tr("nav.doctor") },
+    { id: "settings", label: tr("nav.settings") },
   ];
 
   root.innerHTML = `
@@ -1601,7 +1612,7 @@ function render() {
           <div class="brand-mark">P</div>
           <div>
             <h1>PulseDL</h1>
-            <span>Studio v2.1.0</span>
+            <span>Studio v2.1.1</span>
           </div>
         </div>
 
@@ -1610,7 +1621,7 @@ function render() {
             .map(
               (item) => `
             <button class="nav-btn ${state.tab === item.id ? "active" : ""}" data-tab="${item.id}">
-              <span class="nav-btn-left">${ICONS[item.id]}<span>${item.label}</span></span>
+              <span class="nav-btn-left">${ICONS[item.id]}<span>${escapeHtml(item.label)}</span></span>
               ${item.id === "queue" ? `<span id="nav-queue-badge">${activeCount > 0 ? `<span class="nav-badge">${activeCount}</span>` : ""}</span>` : ""}
             </button>`,
             )
@@ -1620,32 +1631,33 @@ function render() {
         <div class="sidebar-footer">
           <div class="sidebar-health" id="sidebar-health-slot">${renderSidebarHealthMarkup()}</div>
           <div class="radar-pill">
-            <span><i class="dot ${state.config.clipboardRadar ? "on" : "off"}"></i>Radar</span>
+            <span><i class="dot ${state.config.clipboardRadar ? "on" : "off"}"></i>${escapeHtml(tr("sidebar.radar"))}</span>
             <button class="btn btn-sm" id="btn-quick-radar">${state.config.clipboardRadar ? "ON" : "OFF"}</button>
           </div>
           <div style="display:flex;gap:6px;">
-            <button class="btn btn-sm" id="btn-quick-theme" style="flex:1;">Tema: ${themeLabel(state.config.theme)}</button>
-            <button class="btn btn-sm" id="btn-open-shortcuts" title="Atalhos (?)">?</button>
+            <button class="btn btn-sm" id="btn-quick-theme" style="flex:1;">${escapeHtml(tr("sidebar.theme"))}: ${escapeHtml(themeDisplayName(lang, state.config.theme))}</button>
+            <button class="btn btn-sm" id="btn-quick-lang" title="${escapeHtml(tr("sidebar.langTitle"))}">${lang === "pt-BR" ? "PT" : "EN"}</button>
+            <button class="btn btn-sm" id="btn-open-shortcuts" title="${escapeHtml(tr("sidebar.shortcutsTitle"))}">?</button>
           </div>
         </div>
       </aside>
 
       <main class="workspace">
-        <div class="drop-overlay" id="drop-overlay">Solte um link ou arquivo .txt de URLs aqui</div>
+        <div class="drop-overlay" id="drop-overlay">${escapeHtml(tr("drop.overlay"))}</div>
         <div class="main-scroll">${bodyHtml}</div>
 
         <section class="log-drawer ${state.logExpanded ? "expanded" : "collapsed"}">
           <div class="log-header" id="log-header">
-            <span><strong>Log ao Vivo</strong> — <span id="log-count">${state.logs.length}</span> linha(s)</span>
+            <span><strong>${escapeHtml(tr("log.title"))}</strong> — <span id="log-count">${state.logs.length}</span> ${escapeHtml(tr("log.lines"))}</span>
             <div class="log-controls">
               <select id="sel-log-filter" style="padding:2px 6px;font-size:11px;height:24px;">
-                <option value="all" ${state.logFilter === "all" ? "selected" : ""}>Todos</option>
-                <option value="cmd" ${state.logFilter === "cmd" ? "selected" : ""}>Comandos</option>
-                <option value="error" ${state.logFilter === "error" ? "selected" : ""}>Erros/Avisos</option>
+                <option value="all" ${state.logFilter === "all" ? "selected" : ""}>${escapeHtml(tr("log.all"))}</option>
+                <option value="cmd" ${state.logFilter === "cmd" ? "selected" : ""}>${escapeHtml(tr("log.cmds"))}</option>
+                <option value="error" ${state.logFilter === "error" ? "selected" : ""}>${escapeHtml(tr("log.errors"))}</option>
               </select>
-              <input id="inp-log-search" type="text" value="${escapeHtml(state.logSearch)}" placeholder="Filtrar log..." style="padding:2px 7px;font-size:11px;height:24px;width:120px;" />
-              <button class="btn btn-sm" id="btn-copy-log" style="padding:2px 8px;font-size:11px;">Copiar</button>
-              <button class="btn btn-sm" id="btn-clear-log" style="padding:2px 8px;font-size:11px;">Limpar</button>
+              <input id="inp-log-search" type="text" value="${escapeHtml(state.logSearch)}" placeholder="${escapeHtml(tr("log.filterPlaceholder"))}" style="padding:2px 7px;font-size:11px;height:24px;width:120px;" />
+              <button class="btn btn-sm" id="btn-copy-log" style="padding:2px 8px;font-size:11px;">${escapeHtml(tr("log.copy"))}</button>
+              <button class="btn btn-sm" id="btn-clear-log" style="padding:2px 8px;font-size:11px;">${escapeHtml(tr("preview.clear"))}</button>
               <span>${state.logExpanded ? "▼" : "▲ Ctrl+L"}</span>
             </div>
           </div>
@@ -1723,7 +1735,6 @@ function bindQueueItemButtons(scope: ParentNode) {
     btn.addEventListener("click", async () => {
       try {
         await api.resumeJob(btn.dataset.resumeJob!);
-        showToast("Download retomado.");
       } catch (err) {
         showToast(String(err));
       }
@@ -1736,7 +1747,6 @@ function bindQueueItemButtons(scope: ParentNode) {
     btn.addEventListener("click", async () => {
       try {
         await api.retryJob(btn.dataset.retryJob!);
-        showToast("Download reenfileirado.");
       } catch (err) {
         showToast(String(err));
       }
@@ -1809,7 +1819,6 @@ function bindEvents() {
       ...state.config,
       clipboardRadar: !state.config.clipboardRadar,
     });
-    showToast(`Radar de Clipboard ${state.config.clipboardRadar ? "ativado" : "desativado"}.`);
     render();
   });
 
@@ -1818,6 +1827,14 @@ function bindEvents() {
     const next = cycleTheme(state.config.theme);
     state.config = await api.saveConfig({ ...state.config, theme: next });
     applyTheme(next);
+    render();
+  });
+
+  document.getElementById("btn-quick-lang")?.addEventListener("click", async () => {
+    if (!state.config) return;
+    const next: LanguageCode = state.config.language === "pt-BR" ? "en" : "pt-BR";
+    state.config = await api.saveConfig({ ...state.config, language: next });
+    applyLanguage(next);
     render();
   });
 
@@ -1845,10 +1862,9 @@ function bindEvents() {
     } catch {
       await navigator.clipboard?.writeText(state.commandXrayText);
     }
-    showToast("Comando copiado!");
+    showToast(tr("toast.cmdCopied"));
   });
 
-  // Log drawer bindings
   document.getElementById("log-header")?.addEventListener("click", (e) => {
     const tag = (e.target as HTMLElement).tagName;
     if (tag === "BUTTON" || tag === "SELECT" || tag === "INPUT") return;
@@ -1879,10 +1895,9 @@ function bindEvents() {
     } catch {
       await navigator.clipboard?.writeText(text);
     }
-    showToast("Log copiado para a area de transferencia.");
+    showToast(tr("toast.logCopied"));
   });
 
-  // Download Studio bindings
   const urlInput = document.getElementById("url-input") as HTMLInputElement | null;
   let urlAnalyzeTimer: number | null = null;
   urlInput?.addEventListener("input", () => {
@@ -1949,7 +1964,6 @@ function bindEvents() {
       state.formatIdOverride = btn.dataset.pickFormat!;
       state.selectedPreset = "custom";
       state.activeUserPresetId = null;
-      showToast(`Stream travado: ${state.formatIdOverride}`);
       render();
     });
   });
@@ -2000,7 +2014,6 @@ function bindEvents() {
       state.containerMode = up.containerMode;
       state.resolution = up.resolution;
       state.audioFormat = up.audioFormat;
-      showToast(`Preset "${up.name}" aplicado.`);
       render();
     });
   });
@@ -2024,7 +2037,6 @@ function bindEvents() {
       state.clip.enabled = true;
       state.clip.startTime = formatDuration(ch.startTime);
       state.clip.endTime = formatDuration(ch.endTime);
-      showToast(`Trecho preenchido: ${ch.title}`);
       render();
     });
   });
@@ -2086,7 +2098,6 @@ function bindEvents() {
     state.clip.gifWidth = Number((e.target as HTMLInputElement).value) || 480;
   });
 
-  // Queue bindings
   document.querySelectorAll<HTMLButtonElement>("[data-qfilter]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.queueFilter = btn.dataset.qfilter as QueueFilter;
@@ -2095,16 +2106,13 @@ function bindEvents() {
   });
   document.getElementById("btn-pause-all")?.addEventListener("click", async () => {
     state.jobs = await api.pauseAllJobs();
-    showToast("Fila pausada.");
     patchQueueInDom();
   });
   document.getElementById("btn-resume-all")?.addEventListener("click", async () => {
-    const n = await api.resumeAllPausedJobs();
-    showToast(n > 0 ? `${n} download(s) retomado(s).` : "Nenhum item pausado na fila.");
+    await api.resumeAllPausedJobs();
   });
   document.getElementById("btn-retry-all")?.addEventListener("click", async () => {
-    const n = await api.retryAllFailedJobs();
-    showToast(n > 0 ? `${n} download(s) reenfileirado(s).` : "Nenhum item com erro para tentar de novo.");
+    await api.retryAllFailedJobs();
   });
   document.getElementById("btn-clear-finished")?.addEventListener("click", async () => {
     state.jobs = await api.clearFinishedJobs();
@@ -2113,7 +2121,6 @@ function bindEvents() {
   const queueRoot = document.getElementById("queue-cards-root");
   if (queueRoot) bindQueueItemButtons(queueRoot);
 
-  // Local FFmpeg Studio bindings
   (document.getElementById("inp-tool-file") as HTMLInputElement | null)?.addEventListener("input", (e) => {
     state.toolInputPath = (e.target as HTMLInputElement).value;
   });
@@ -2147,7 +2154,6 @@ function bindEvents() {
   document.getElementById("btn-run-tool")?.addEventListener("click", () => void handleRunMediaTool());
   if (state.tab === "studio") bindCommonFileButtons(document);
 
-  // History bindings
   (document.getElementById("inp-hist-search") as HTMLInputElement | null)?.addEventListener("input", (e) => {
     state.historySearch = (e.target as HTMLInputElement).value;
     patchHistoryListInDom();
@@ -2159,13 +2165,11 @@ function bindEvents() {
   document.getElementById("btn-clear-history")?.addEventListener("click", async () => {
     await api.clearHistory();
     state.history = [];
-    showToast("Historico limpo.");
     render();
   });
   const histRoot = document.getElementById("history-list-root");
   if (histRoot) bindHistoryItemButtons(histRoot);
 
-  // Cleanup bindings
   (document.getElementById("inp-clean-dir") as HTMLInputElement | null)?.addEventListener("input", (e) => {
     state.cleanupDir = (e.target as HTMLInputElement).value;
   });
@@ -2206,10 +2210,9 @@ function bindEvents() {
     });
   });
 
-  // Doctor bindings
   document.getElementById("btn-doc-refresh")?.addEventListener("click", () => void refreshDoctor());
   document.getElementById("btn-doc-ytdlp")?.addEventListener("click", async () => {
-    state.doctorBusy = "Baixando/atualizando yt-dlp oficial do GitHub...";
+    state.doctorBusy = tr("doctor.installYtdlp") + "...";
     render();
     try {
       const res = await api.installYtdlp();
@@ -2221,7 +2224,7 @@ function bindEvents() {
     }
   });
   document.getElementById("btn-doc-ffmpeg")?.addEventListener("click", async () => {
-    state.doctorBusy = "Instalando FFmpeg pelo gerenciador do sistema...";
+    state.doctorBusy = tr("doctor.installFfmpeg") + "...";
     render();
     try {
       const res = await api.installFfmpeg();
@@ -2233,7 +2236,6 @@ function bindEvents() {
     }
   });
 
-  // Settings bindings
   document.getElementById("btn-clear-archive")?.addEventListener("click", async () => {
     try {
       const msg = await api.clearDownloadArchive();
@@ -2245,7 +2247,7 @@ function bindEvents() {
   document.getElementById("btn-export-backup")?.addEventListener("click", async () => {
     try {
       const path = await api.exportBackupJson();
-      if (path) showToast(`Backup salvo em: ${path}`);
+      if (path) showToast(path);
     } catch (err) {
       showToast(String(err));
     }
@@ -2257,7 +2259,8 @@ function bindEvents() {
         state.config = restored;
         state.history = await api.getHistory();
         applyTheme(restored.theme);
-        showToast("Backup restaurado com sucesso!");
+        applyLanguage(restored.language);
+        showToast(tr("toast.settingsSaved"));
         render();
       }
     } catch (err) {
@@ -2272,6 +2275,7 @@ function bindEvents() {
     });
     const updated: AppConfig = {
       ...state.config,
+      language: (document.getElementById("cfg-language") as HTMLSelectElement).value as LanguageCode,
       sponsorBlock: (document.getElementById("cfg-sponsor") as HTMLInputElement).checked,
       sponsorBlockCategories: sponsorCats,
       subtitles: (document.getElementById("cfg-subs") as HTMLInputElement).checked,
@@ -2299,7 +2303,8 @@ function bindEvents() {
     };
     state.config = await api.saveConfig(updated);
     applyTheme(state.config.theme);
-    showToast("Configuracoes salvas com sucesso!");
+    applyLanguage(state.config.language);
+    showToast(tr("toast.settingsSaved"));
     render();
   });
 }
@@ -2353,7 +2358,7 @@ function setupGlobalShortcutsAndDrop() {
         state.tab = "download";
         state.batchMode = true;
         state.batchInput = urls.map((u) => u.normalized).join("\n");
-        showToast(`${urls.length} links detectados ao soltar!`);
+        showToast(tr("toast.txtImported", { count: urls.length }));
         render();
       } else if (urls.length === 1) {
         state.tab = "download";
@@ -2369,7 +2374,7 @@ function setupGlobalShortcutsAndDrop() {
       state.tab = "download";
       state.batchMode = true;
       state.batchInput = urls.map((u) => u.normalized).join("\n");
-      showToast(`${urls.length} link(s) carregados de ${file.name}.`);
+      showToast(tr("toast.txtImported", { count: urls.length }));
       render();
     }
   });
@@ -2397,6 +2402,7 @@ async function bootstrap() {
     state.playlistSubfolder = cfg.playlistSubfolder;
     state.cleanupDir = cfg.outputDir;
     applyTheme(cfg.theme);
+    applyLanguage(cfg.language);
 
     if (cliUrl) {
       state.urlInput = cliUrl;
@@ -2420,12 +2426,11 @@ async function bootstrap() {
     });
     await api.onClipboardDetected((analyzed) => {
       state.clipboardSuggestion = analyzed;
-      showToast(`Radar detectou link (${analyzed.platformLabel}): ${analyzed.normalized}`);
       render();
     });
     await api.onDownloadCompleted((job) => {
       if (state.config?.soundOnComplete) playCompletionChime();
-      showToast(`Concluido: ${job.title}`);
+      showToast(tr("toast.completed", { title: job.title }));
       if (state.config?.openFolderOnComplete && job.finalFile) {
         void api.revealInFolder(job.finalFile);
       }
@@ -2438,8 +2443,8 @@ async function bootstrap() {
     const root = document.getElementById("app");
     if (root) {
       root.innerHTML = `<div style="padding:32px;font-family:sans-serif;">
-        <h2>PulseDL — Ambiente Tauri necessario</h2>
-        <p>Execute via <code>npm run tauri dev</code> ou o executavel compilado.</p>
+        <h2>PulseDL — Tauri Desktop Runtime Required</h2>
+        <p>Run via <code>npm run tauri dev</code> or launch the compiled desktop executable.</p>
         <pre>${escapeHtml(String(err))}</pre>
       </div>`;
     }

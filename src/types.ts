@@ -24,6 +24,7 @@ export type FilenameTemplatePreset =
   | "custom";
 export type FolderOrganization = "flat" | "by_platform" | "by_channel";
 export type ThemeName = "dark" | "light" | "midnight";
+export type LanguageCode = "en" | "pt-BR";
 export type JobStatus =
   | "queued"
   | "downloading"
@@ -97,6 +98,7 @@ export interface AppConfig {
   radarAutoQueue: boolean;
   maxConcurrentDownloads: number;
   theme: ThemeName;
+  language: LanguageCode;
   restrictFilenames: boolean;
   filenameTemplate: FilenameTemplatePreset;
   customFilenameTemplate: string;

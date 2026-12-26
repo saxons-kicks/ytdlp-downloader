@@ -28,6 +28,10 @@ fn default_rate_limit() -> String {
     String::new()
 }
 
+fn default_language() -> String {
+    "en".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -54,6 +58,8 @@ pub struct AppConfig {
     pub radar_auto_queue: bool,
     pub max_concurrent_downloads: u8,
     pub theme: String,
+    #[serde(default = "default_language")]
+    pub language: String,
     pub restrict_filenames: bool,
     #[serde(default)]
     pub filename_template: FilenameTemplatePreset,
@@ -105,6 +111,7 @@ impl Default for AppConfig {
             radar_auto_queue: false,
             max_concurrent_downloads: 2,
             theme: "dark".to_string(),
+            language: "en".to_string(),
             restrict_filenames: true,
             filename_template: FilenameTemplatePreset::UploaderTitle,
             custom_filename_template: String::new(),
@@ -173,6 +180,13 @@ impl AppConfig {
         self.max_concurrent_downloads = self.max_concurrent_downloads.clamp(1, 5);
         if !matches!(self.theme.as_str(), "light" | "dark" | "midnight") {
             self.theme = "dark".to_string();
+        }
+        if !matches!(self.language.as_str(), "en" | "pt-BR") {
+            self.language = if self.language.to_ascii_lowercase().starts_with("pt") {
+                "pt-BR".to_string()
+            } else {
+                "en".to_string()
+            };
         }
         let cleaned_langs: String = self
             .subtitle_langs
@@ -299,11 +313,17 @@ mod tests {
     fn accepts_midnight_theme_and_filters_sponsor_cats() {
         let mut cfg = AppConfig {
             theme: "midnight".into(),
+            language: "pt".into(),
             sponsor_block_categories: vec!["sponsor".into(), "bogus_cat".into()],
             ..Default::default()
         };
         cfg.sanitize();
         assert_eq!(cfg.theme, "midnight");
+        assert_eq!(cfg.language, "pt-BR");
         assert_eq!(cfg.sponsor_block_categories, vec!["sponsor".to_string()]);
+
+        cfg.language = "fr".into();
+        cfg.sanitize();
+        assert_eq!(cfg.language, "en");
     }
 }

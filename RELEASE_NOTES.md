@@ -1,34 +1,38 @@
-# PulseDL v2.1.0 — Transparent yt-dlp Studio
+# PulseDL v2.1.1 — Bilingual Desktop Release (EN / PT-BR)
 
-Aplicativo desktop moderno, transparente e multiplataforma em **Tauri v2 (Rust + TypeScript)** sobre `yt-dlp` e `FFmpeg`, mantendo o launcher CLI poliglota (`downloader.cmd`) corrigido como alternativa leve de terminal.
-
----
-
-## Destaques da v2.1.0
-
-- **Estúdio de Download Completo:** fluxo link-primeiro, detecção automática de Clipboard, drag-and-drop de URLs/`.txt`, suporte multi-plataforma (YouTube, Instagram, TikTok, X, Twitch, SoundCloud, Vimeo, Reddit+), pré-visualização com capa/duração/resoluções, **Inspetor de Streams Reais**, download de **Capa JPG avulsa**, **Timeline Visual de Capítulos**, 5 presets 1-clique + presets customizados do usuário, recorte (`+15s/+30s/+60s`), divisão por capítulos, GIF otimizado e **Raio-X do Comando `yt-dlp`**.
-- **Suporte nativo a YouTube EJS:** injeção automática de `--remote-components ejs:github` e `--js-runtimes <deno|node|bun>:<path>` para resolver desafios JS (*n-challenge*) e evitar `HTTP 403 Forbidden`.
-- **Fila Persistente com Pausa e Retomada (`--continue`):** sobrevive a reinicializações, com pausa/retomada individual e em lote, filtros por status e cancelamento encerrando toda a árvore de processos no Windows (`yt-dlp` + `ffmpeg`).
-- **Estúdio FFmpeg Local:** comprimir para WhatsApp/Discord, extrair áudio (`MP3`/`M4A`/`OPUS`/`FLAC`/`WAV`), recortar trecho, converter para GIF com paleta Lanczos e remuxar instantaneamente para MP4 sem re-encodar.
-- **Histórico, Limpeza Segura, Doctor & Configurações Avançadas:** estatísticas no Histórico, limpeza segura com prévia e envio para a Lixeira do SO, Doctor ao vivo na sidebar, SponsorBlock granular, `.srt` externo, templates de nome e subpastas por Plataforma/Canal, limite de banda, Proxy, Cookies do Navegador, Radar de Clipboard, minimizar para bandeja, 3 temas (*Escuro*, *Meia-Noite*, *Claro*), Log ao Vivo com filtro/busca (`Ctrl+L`), atalhos (`?`) e Backup/Restore JSON.
-- **Responsividade Completa:** rolagem vertical/horizontal corrigida em janelas pequenas (a partir de `640×480`), sidebar rolável, barra superior compacta em janelas estreitas (`<= 740px`), modais roláveis e eliminação de overflow em URLs/banners/Log ao Vivo.
+🇺🇸 **English** · 🇧🇷 **Português (Brasil)**
 
 ---
 
-## Artefatos Windows x64 (SHA-256)
+## What's New in v2.1.1
 
-| Artefato | Tamanho | SHA-256 |
+### 🇺🇸 English
+- **Full Runtime Bilingual UI (`EN` / `PT-BR`):** instant 1-click `EN / PT` language switcher in the sidebar footer and a persistent **Language** selector in Settings (`config.json` `language` field, defaulting to `"en"` with full backward compatibility).
+- **100% Translation Key Parity Verified:** new automated Vitest suite (`src/i18n.test.ts`) guaranteeing zero missing or empty keys between English and Portuguese.
+- **Showcase Bilingual Documentation:** revamped `README.md` (English international standard with badges, Mermaid architecture diagram, presets/shortcuts tables, and collapsible troubleshooting FAQ) plus mirrored `README.pt-BR.md`.
+- Includes all **v2.1.0** studio features: YouTube EJS auto-solver (`--remote-components ejs:github --js-runtimes`), persistent Pause/Resume queue (`--continue`), Local FFmpeg Studio (5 offline tools), Real Stream Inspector, Chapter Timeline, Command X-Ray, 3 themes, and responsive layout down to `640×480`.
+
+### 🇧🇷 Português (Brasil)
+- **Interface 100% Bilíngue em Tempo Real (`EN` / `PT-BR`):** botão rápido `EN / PT` no rodapé da barra lateral e seletor persistente de **Idioma** nas Configurações (`language` salvo em `config.json`, com retrocompatibilidade).
+- **Paridade 100% Testada:** nova suíte Vitest (`src/i18n.test.ts`) garantindo nenhuma chave faltante ou vazia entre Inglês e Português.
+- **Documentação Bilíngue Renovada:** novo `README.md` em inglês (padrão open-source com badges, diagrama Mermaid, tabelas de presets/atalhos e FAQ recolhível) espelhado em `README.pt-BR.md`.
+
+---
+
+## Windows x64 Artifacts (SHA-256)
+
+| Artifact | Size | SHA-256 |
 | :--- | ---: | :--- |
-| `PulseDL-v2.1.0-windows-x64-portable.zip` | 3.552.136 bytes (~3,39 MB) | `B42485514A1CCEE7C70437470B93E1B695DE671B145AC79D69B8753DA4CAEF3E` |
-| `PulseDL.exe` (standalone LTO + strip) | 8.671.232 bytes (~8,27 MB) | `78F8BF01B01E9BFF800AA8E71954D33DCB16B6B77C911234FA22D8619684ECD5` |
+| `PulseDL-v2.1.1-windows-x64-portable.zip` | 3,567,074 bytes (~3.40 MB) | `C7DD1D467D0A1EF637691FF0A879F9F109BD1AC2CA14A3415329C247166932B4` |
+| `PulseDL.exe` (standalone LTO + strip) | 8,681,984 bytes (~8.28 MB) | `1641126FAFA61C746514E313A395652452F9D9D7E92D2FF10F1CBBA5CF7C7547` |
 
 ---
 
-## Verificações Executadas
+## Verification Summary
 
-- `npm test` (Vitest): **8 passed, 0 failed** (exit code 0)
+- `npm test` (Vitest): **10 passed, 0 failed** (8 `utils.test.ts` + 2 `i18n.test.ts`)
 - `npm run build` (`tsc --noEmit && vite build`): **OK** (exit code 0)
-- `cargo test --offline --manifest-path src-tauri/Cargo.toml`: **27 passed, 0 failed** (exit code 0), incluindo teste E2E real das 5 operações no FFmpeg local
-- `cargo clippy --offline --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`: **0 warnings, 0 errors** (exit code 0)
+- `cargo test --offline --manifest-path src-tauri/Cargo.toml`: **27 passed, 0 failed** (including real local FFmpeg E2E tests)
+- `cargo clippy --offline --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`: **0 warnings, 0 errors**
 - `npx tauri build --no-bundle -- --offline`: **OK** (exit code 0)
-- `zipfile.ZipFile.testzip()`: **`None` (íntegro)**
+- `zipfile.ZipFile.testzip()`: **`None` (intact)**

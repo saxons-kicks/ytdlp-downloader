@@ -1,6 +1,6 @@
 [package]
 name = "ytdlp-downloader"
-version = "2.1.0"
+version = "2.1.1"
 description = "Transparent Desktop Media Downloader powered by yt-dlp, FFmpeg, and Tauri v2"
 authors = ["ytdlp-downloader contributors"]
 edition = "2021"

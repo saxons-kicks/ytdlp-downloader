@@ -1,6 +1,14 @@
 # Changelog
 
-Todas as mudanças notáveis do projeto **PulseDL (ytdlp-downloader)** são documentadas neste arquivo.
+All notable changes to **PulseDL (ytdlp-downloader)** are documented in this file. / Todas as mudanças notáveis do projeto são documentadas aqui.
+
+## [2.1.1] - 2026-12-26
+
+### Added / Adicionado
+- **Full Bilingual Support (English & Português BR):**
+  - Runtime i18n engine (`src/i18n.ts`) with instant 1-click `EN / PT` switcher in the sidebar footer and a persistent **Language / Idioma** selector in Settings (`config.json` `language` field, defaulting to `"en"` with backward compatibility).
+  - Automated key-parity tests (`src/i18n.test.ts`) guaranteeing 100% parity between English and Portuguese dictionaries.
+  - Bilingual repository documentation: `README.md` (English standard) and `README.pt-BR.md` (Português BR) cross-linked at the top.
 
 ## [2.1.0] - 2026-12-25
 
