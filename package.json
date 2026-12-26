@@ -1,0 +1,23 @@
+{
+  "name": "ytdlp-downloader",
+  "private": true,
+  "version": "2.1.0",
+  "description": "Transparent Desktop Media Downloader powered by yt-dlp, FFmpeg, and Tauri v2",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.2.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.2.7",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vitest": "^3.0.5"
+  }
+}

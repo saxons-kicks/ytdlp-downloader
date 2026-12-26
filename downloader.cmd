@@ -1,91 +1,153 @@
-: <<'---BATCH---'
+:; exec bash -c 'tr -d "\r" < "$1" | sed -n "/^#__BASH_START__$/,\$p" | bash -s -- "${@:2}"' _ "$0" "$@"; #
 @echo off
 goto :BATCH
----BATCH---
 
-#!/bin/bash
+#__BASH_START__
+#!/usr/bin/env bash
+set -u
 
-# Configurações padrão
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 OPT_SPONSOR="N"
 OPT_SUBS="N"
+OPT_AUTO_SUBS="N"
 OPT_METADATA="S"
 SAVED_OUTDIR=""
 SAVED_PLAYLIST=""
 
+resolve_ytdlp_bash() {
+    if [ -x "$SCRIPT_DIR/yt-dlp" ]; then
+        YTDLP_EXEC="$SCRIPT_DIR/yt-dlp"
+    elif [ -x "/usr/local/bin/yt-dlp" ]; then
+        YTDLP_EXEC="/usr/local/bin/yt-dlp"
+    elif command -v yt-dlp >/dev/null 2>&1; then
+        YTDLP_EXEC="$(command -v yt-dlp)"
+    else
+        YTDLP_EXEC=""
+    fi
+}
+
+install_ffmpeg_unix() {
+    if [[ "${OSTYPE:-}" == "darwin"* ]]; then
+        if command -v brew >/dev/null 2>&1; then
+            brew install ffmpeg
+            return $?
+        fi
+        echo "[!] Homebrew nao encontrado. Instale em https://brew.sh"
+        return 1
+    fi
+    if command -v apt-get >/dev/null 2>&1; then
+        sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+    elif command -v dnf >/dev/null 2>&1; then
+        sudo dnf install -y ffmpeg
+    elif command -v pacman >/dev/null 2>&1; then
+        sudo pacman -Sy --noconfirm ffmpeg
+    elif command -v zypper >/dev/null 2>&1; then
+        sudo zypper install -y ffmpeg
+    elif command -v apk >/dev/null 2>&1; then
+        sudo apk add ffmpeg
+    else
+        echo "[!] Gerenciador de pacotes nao detectado. Instale o FFmpeg manualmente."
+        return 1
+    fi
+}
+
+cleanup_files_bash() {
+    local dir="$1"
+    shift
+    local patterns=("$@")
+    local files=()
+    shopt -s nullglob
+    local pat
+    for pat in "${patterns[@]}"; do
+        for f in "$dir"/$pat; do
+            [ -f "$f" ] && files+=("$f")
+        done
+    done
+    shopt -u nullglob
+
+    if [ "${#files[@]}" -eq 0 ]; then
+        echo "[INFO] Nenhum arquivo correspondente encontrado em: $dir"
+        return 0
+    fi
+
+    echo "[PREVIA] ${#files[@]} arquivo(s) encontrado(s) em $dir:"
+    local i
+    for ((i=0; i<${#files[@]} && i<15; i++)); do
+        echo "  - $(basename "${files[$i]}")"
+    done
+    if [ "${#files[@]}" -gt 15 ]; then
+        echo "  ... e mais $((${#files[@]} - 15)) arquivo(s)."
+    fi
+    read -r -p "Confirmar exclusao permanente destes ${#files[@]} arquivo(s)? (S/N): " confirm
+    if [[ "$confirm" =~ ^[SsYy]$ ]]; then
+        rm -f -- "${files[@]}"
+        echo "[OK] ${#files[@]} arquivo(s) removido(s)."
+    else
+        echo "[INFO] Limpeza cancelada."
+    fi
+}
+
 while true; do
     clear
     echo "=================================================="
-    echo "          DOWNLOADER DE VÍDEOS (YT-DLP)           "
+    echo "       DOWNLOADER DE VIDEOS (YT-DLP CLI)          "
     echo "=================================================="
+    echo " (Dica: para a versao Desktop completa, use o app Tauri)"
     echo ""
-    echo "[1] Baixar Vídeos / Músicas"
-    echo "[2] Limpeza (Apagar Mídias ou Desinstalar)"
-    echo "[3] Configurações (SponsorBlock, Legendas, etc.)"
-    echo "[4] Gerenciar Dependências (yt-dlp, FFmpeg)"
+    echo "[1] Baixar Videos / Musicas"
+    echo "[2] Limpeza Segura (Previa + Confirmacao)"
+    echo "[3] Configuracoes (SponsorBlock, Legendas, etc.)"
+    echo "[4] Gerenciar Dependencias (yt-dlp, FFmpeg)"
     echo "[5] Atualizar yt-dlp"
     echo "[6] Sair"
     echo ""
-    read -p "Escolha uma opção (1-6): " opcao
+    read -r -p "Escolha uma opcao (1-6): " opcao
 
-    case $opcao in
+    case "$opcao" in
         1)
             clear
-            echo "--- ÁREA DE DOWNLOAD ---"
-            echo "[SISTEMA] Iniciando diagnóstico do ambiente Linux/macOS..."
-            
-            # 1. Verifica yt-dlp
-            echo "[*] Verificando 'yt-dlp'..."
-            if ! command -v yt-dlp &> /dev/null; then
-                echo "[!] yt-dlp NÃO ENCONTRADO."
-                echo "[INFO] O 'yt-dlp' é a ferramenta que conecta ao YouTube."
-                read -p "Deseja instalar o yt-dlp agora em '/usr/local/bin'? (S/N): " install_yt
-                if [[ "$install_yt" =~ ^[SsYy] ]]; then
-                    echo "[SISTEMA] Baixando yt-dlp oficial do GitHub..."
-                    sudo curl -sL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
-                    sudo chmod a+rx /usr/local/bin/yt-dlp
-                    echo "[OK] yt-dlp instalado com sucesso."
-                    read -p "Pressione ENTER para continuar..." dummy
-                else
-                    echo "[SISTEMA] Operação cancelada pelo usuário."
-                    read -p "Pressione ENTER para voltar ao menu..." dummy
+            echo "--- AREA DE DOWNLOAD ---"
+            resolve_ytdlp_bash
+            if [ -z "$YTDLP_EXEC" ]; then
+                echo "[!] yt-dlp NAO ENCONTRADO."
+                read -r -p "Deseja instalar o yt-dlp em '/usr/local/bin'? (S/N): " install_yt
+                if [[ "$install_yt" =~ ^[SsYy]$ ]]; then
+                    sudo curl -fL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp" -o /usr/local/bin/yt-dlp && sudo chmod a+rx /usr/local/bin/yt-dlp
+                    resolve_ytdlp_bash
+                fi
+                if [ -z "$YTDLP_EXEC" ]; then
+                    echo "[!] yt-dlp indisponivel."
+                    read -r -p "Pressione ENTER para voltar ao menu..." _
                     continue
                 fi
             else
-                echo "[OK] yt-dlp detectado."
+                echo "[OK] yt-dlp: $YTDLP_EXEC"
             fi
 
-            # 2. Verifica ffmpeg e ffprobe
-            echo ""
-            echo "[*] Verificando 'ffmpeg' e 'ffprobe'..."
-            if ! command -v ffmpeg &> /dev/null || ! command -v ffprobe &> /dev/null; then
-                echo "[!] FFmpeg e/ou FFprobe NÃO ENCONTRADOS."
-                echo "[INFO] Necessários para unir vídeo/áudio e converter para MP3."
-                read -p "Deseja instalar o pacote FFmpeg agora? (S/N): " install_ff
-                if [[ "$install_ff" =~ ^[SsYy] ]]; then
-                    echo "[SISTEMA] Acionando o gerenciador de pacotes local..."
-                    if [[ "$OSTYPE" == "linux-gnu"* ]]; then
-                        echo "[INFO] Usando apt-get..."
-                        sudo apt-get update -qq && sudo apt-get install -y ffmpeg -qq
-                    elif [[ "$OSTYPE" == "darwin"* ]]; then
-                        echo "[INFO] Usando Homebrew..."
-                        brew install ffmpeg -q
-                    fi
-                    echo "[OK] FFmpeg/FFprobe configurados."
-                    read -p "Pressione ENTER para continuar..." dummy
-                else
-                    echo "[SISTEMA] Operação cancelada. Downloads podem falhar sem FFmpeg."
-                    read -p "Pressione ENTER para continuar..." dummy
-                fi
+            HAS_FFMPEG="N"
+            FFMPEG_BIN=""
+            if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+                HAS_FFMPEG="S"
+                FFMPEG_BIN="$(command -v ffmpeg)"
+                echo "[OK] FFmpeg/FFprobe detectados."
             else
-                echo "[OK] Componentes de mídia detectados."
+                echo "[!] FFmpeg/FFprobe NAO ENCONTRADOS."
+                read -r -p "Deseja instalar o FFmpeg agora? (S/N): " install_ff
+                if [[ "$install_ff" =~ ^[SsYy]$ ]]; then
+                    if install_ffmpeg_unix && command -v ffmpeg >/dev/null 2>&1; then
+                        HAS_FFMPEG="S"
+                        FFMPEG_BIN="$(command -v ffmpeg)"
+                        echo "[OK] FFmpeg instalado."
+                    fi
+                fi
             fi
 
             echo ""
             if [ -z "$SAVED_OUTDIR" ]; then
-                read -p "Onde deseja salvar os arquivos? (Ex: /home/user/Downloads): " outdir
+                read -r -p "Onde deseja salvar os arquivos? (Ex: $HOME/Downloads): " outdir
                 if [ -z "$outdir" ]; then
-                    echo "[!] Caminho inválido."
-                    read -p "Pressione ENTER para voltar ao menu..." dummy
+                    echo "[!] Caminho invalido."
+                    read -r -p "Pressione ENTER para voltar..." _
                     continue
                 fi
                 SAVED_OUTDIR="$outdir"
@@ -94,250 +156,220 @@ while true; do
                 echo "[SISTEMA] Pasta de destino: $outdir"
             fi
 
-            if [ ! -d "$outdir" ]; then
-                echo "[SISTEMA] Criando pasta: $outdir"
-                mkdir -p "$outdir"
-            fi
+            mkdir -p -- "$outdir" || {
+                echo "[!] Nao foi possivel criar a pasta: $outdir"
+                read -r -p "Pressione ENTER para voltar..." _
+                continue
+            }
 
             echo ""
-            read -p "Cole o link do vídeo ou playlist: " url
+            read -r -p "Cole o link do video ou playlist: " url
             if [ -z "$url" ]; then
-                echo "[!] Link inválido."
-                read -p "Pressione ENTER para voltar ao menu..." dummy
+                echo "[!] Link invalido."
+                read -r -p "Pressione ENTER para voltar..." _
                 continue
             fi
 
-            # Detecção de Playlist
-            EXTRA_ARGS=""
-            IS_PL_LINK="N"
+            EXTRA_ARGS=()
             if [[ "$url" == *"list="* || "$url" == *"/playlist?"* ]]; then
-                IS_PL_LINK="S"
-            fi
-
-            if [ "$IS_PL_LINK" == "S" ]; then
-                if [ -z "$SAVED_PLAYLIST" ]; then
+                pl_choice="$SAVED_PLAYLIST"
+                if [ -z "$pl_choice" ]; then
                     echo ""
                     echo "[?] O link parece ser uma playlist."
                     echo "[1] Baixar tudo (Playlist completa)"
                     echo "[2] Apenas o video do link"
-                    read -p "Escolha (1/2): " pl_choice
-                    SAVED_PLAYLIST="$pl_choice"
+                    read -r -p "Escolha (1/2): " pl_choice
                 fi
-                
-                if [ "$SAVED_PLAYLIST" == "1" ]; then
-                    EXTRA_ARGS="$EXTRA_ARGS --yes-playlist"
+                if [ "$pl_choice" == "1" ]; then
+                    EXTRA_ARGS+=(--yes-playlist)
                 else
-                    EXTRA_ARGS="$EXTRA_ARGS --no-playlist"
+                    EXTRA_ARGS+=(--no-playlist)
                 fi
             else
-                EXTRA_ARGS="$EXTRA_ARGS --no-playlist"
+                EXTRA_ARGS+=(--no-playlist)
             fi
 
             echo ""
-            echo "[1] Melhor Qualidade (Video + Audio - MP4)"
-            echo "[2] Melhor Qualidade (Somente Video)"
+            echo "[1] MP4 Compativel (H.264/AAC - recomendado)"
+            echo "[2] Qualidade Maxima Original (4K / MKV)"
             echo "[3] Qualidade Media / Leve (Ate 720p - MP4)"
             echo "[4] Apenas Audio (MP3)"
-            read -p "Sua escolha (1/2/3/4): " qual
+            echo "[5] Somente Video"
+            read -r -p "Sua escolha (1-5): " qual
 
-            if [ "$qual" == "1" ]; then
-                FORMAT="bestvideo+bestaudio/best"
-                EXTRA_ARGS="$EXTRA_ARGS --merge-output-format mp4"
-            elif [ "$qual" == "2" ]; then
-                FORMAT="bestvideo"
-            elif [ "$qual" == "3" ]; then
-                FORMAT="bestvideo[height<=720]+bestaudio/best[height<=720]/best"
-                EXTRA_ARGS="$EXTRA_ARGS --merge-output-format mp4"
-            elif [ "$qual" == "4" ]; then
-                FORMAT="ba/b"
-                EXTRA_ARGS="$EXTRA_ARGS --extract-audio --audio-format mp3 --audio-quality 0"
-            else
-                echo "[!] Opção inválida."
-                read -p "Pressione ENTER para voltar ao menu..." dummy
-                continue
+            FORMAT=""
+            case "$qual" in
+                1)
+                    if [ "$HAS_FFMPEG" == "S" ]; then
+                        FORMAT="bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[ext=mp4]/bv*+ba/b"
+                        EXTRA_ARGS+=(-S "ext:mp4:m4a,vcodec:h264,acodec:m4a" --merge-output-format mp4)
+                    else
+                        FORMAT="b[ext=mp4]/best"
+                    fi
+                    ;;
+                2)
+                    if [ "$HAS_FFMPEG" == "S" ]; then
+                        FORMAT="bestvideo+bestaudio/best"
+                        EXTRA_ARGS+=(--merge-output-format mkv)
+                    else
+                        FORMAT="best"
+                    fi
+                    ;;
+                3)
+                    if [ "$HAS_FFMPEG" == "S" ]; then
+                        FORMAT="bv*[height<=720][vcodec^=avc1]+ba[acodec^=mp4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b[height<=720]/b"
+                        EXTRA_ARGS+=(--merge-output-format mp4)
+                    else
+                        FORMAT="b[height<=720]/best"
+                    fi
+                    ;;
+                4)
+                    if [ "$HAS_FFMPEG" != "S" ]; then
+                        echo "[!] FFmpeg e necessario para converter para MP3. Baixando melhor audio original."
+                        FORMAT="bestaudio/best"
+                    else
+                        FORMAT="bestaudio/best"
+                        EXTRA_ARGS+=(--extract-audio --audio-format mp3 --audio-quality 0)
+                    fi
+                    ;;
+                5)
+                    FORMAT="bestvideo"
+                    ;;
+                *)
+                    echo "[!] Opcao invalida."
+                    read -r -p "Pressione ENTER para voltar..." _
+                    continue
+                    ;;
+            esac
+
+            [ "$OPT_SPONSOR" == "S" ] && EXTRA_ARGS+=(--sponsorblock-remove all)
+            if [ "$OPT_SUBS" == "S" ]; then
+                EXTRA_ARGS+=(--write-subs --embed-subs --sub-langs "pt,en.*")
+                [ "$OPT_AUTO_SUBS" == "S" ] && EXTRA_ARGS+=(--write-auto-subs)
             fi
+            [ "$OPT_METADATA" == "S" ] && EXTRA_ARGS+=(--add-metadata --embed-thumbnail)
+            [ "$HAS_FFMPEG" == "S" ] && EXTRA_ARGS+=(--ffmpeg-location "$FFMPEG_BIN")
 
-            if [ "$OPT_SPONSOR" == "S" ]; then EXTRA_ARGS="$EXTRA_ARGS --sponsorblock-remove all"; fi
-            if [ "$OPT_SUBS" == "S" ]; then EXTRA_ARGS="$EXTRA_ARGS --write-subs --embed-subs --sub-langs pt,en.*"; fi
-            if [ "$OPT_METADATA" == "S" ]; then EXTRA_ARGS="$EXTRA_ARGS --add-metadata --embed-thumbnail"; fi
+            EXTRA_ARGS+=(--remote-components ejs:github)
+            if command -v deno >/dev/null 2>&1; then
+                EXTRA_ARGS+=(--js-runtimes "deno:$(command -v deno)")
+            elif command -v node >/dev/null 2>&1; then
+                EXTRA_ARGS+=(--js-runtimes "node:$(command -v node)")
+            fi
 
             echo ""
             echo "[SISTEMA] Iniciando download em: $outdir"
-            
-            # Garante que use o binário correto se acabou de ser instalado
-            YTDLP_EXEC="yt-dlp"
-            if [ -f "/usr/local/bin/yt-dlp" ]; then
-                YTDLP_EXEC="/usr/local/bin/yt-dlp"
-            fi
-
-            if command -v ffmpeg &> /dev/null; then
-                FFMPEG_LOC="--ffmpeg-location $(command -v ffmpeg)"
-            else
-                # Fallback para combined format se ffmpeg não for encontrado
-                FORMAT="best"
-            fi
-
-            "$YTDLP_EXEC" -f "$FORMAT" $EXTRA_ARGS $FFMPEG_LOC -o "$outdir/%(uploader)s - %(title).150B.%(ext)s" --restrict-filenames --ignore-errors "$url"
-            
+            "$YTDLP_EXEC" -f "$FORMAT" "${EXTRA_ARGS[@]}" -o "$outdir/%(uploader,channel,extractor)s - %(title).150B.%(ext)s" --restrict-filenames -- "$url"
+            DL_CODE=$?
             echo ""
-            echo "[✓] Tarefa concluída!"
-            read -p "Pressione ENTER para voltar ao menu..." dummy
+            if [ "$DL_CODE" -eq 0 ]; then
+                echo "[OK] Download concluido com sucesso!"
+            else
+                echo "[!] Erro durante o download (codigo de saida: $DL_CODE)."
+            fi
+            read -r -p "Pressione ENTER para voltar ao menu..." _
             ;;
         2)
             while true; do
                 clear
                 echo "=================================================="
-                echo "        ÁREA DE LIMPEZA E DESINSTALAÇÃO"
+                echo "        AREA DE LIMPEZA SEGURA"
                 echo "=================================================="
-                echo "[1] Limpar APENAS Vídeos (.mp4, .webm)"
-                echo "[2] Limpar APENAS Áudios (.mp3, .m4a)"
-                echo "[3] Limpar TUDO (Vídeos + Áudios)"
-                echo "[4] Desinstalar Ferramentas (yt-dlp, FFmpeg)"
+                echo "[1] Limpar APENAS Videos (.mp4, .webm, .mkv)"
+                echo "[2] Limpar APENAS Audios (.mp3, .m4a, .opus, .flac)"
+                echo "[3] Limpar Temporarios Quebrados (.part, .ytdl)"
+                echo "[4] Limpar TODAS as Midias + Temporarios"
                 echo "[5] Voltar ao Menu Principal"
                 echo ""
-                read -p "Escolha uma opção (1-5): " op_limpa
+                read -r -p "Escolha uma opcao (1-5): " op_limpa
+                [ "$op_limpa" == "5" ] && break
 
-                if [ "$op_limpa" == "1" ]; then
-                    echo ""
-                    read -p "Digite o caminho da pasta para excluir VÍDEOS: " limpadir
-                    if [ -d "$limpadir" ]; then
-                        echo "[SISTEMA] Limpando vídeos em $limpadir..."
-                        rm -f "$limpadir"/*.mp4 "$limpadir"/*.webm 2>/dev/null
-                        echo "[OK] Limpeza concluída."
-                    else
-                        echo "[!] A pasta não existe."
-                    fi
-                    read -p "Pressione ENTER para continuar..." dummy
-                elif [ "$op_limpa" == "2" ]; then
-                    echo ""
-                    read -p "Digite o caminho da pasta para excluir ÁUDIOS: " limpadir
-                    if [ -d "$limpadir" ]; then
-                        echo "[SISTEMA] Limpando áudios em $limpadir..."
-                        rm -f "$limpadir"/*.mp3 "$limpadir"/*.m4a 2>/dev/null
-                        echo "[OK] Limpeza concluída."
-                    else
-                        echo "[!] A pasta não existe."
-                    fi
-                    read -p "Pressione ENTER para continuar..." dummy
-                elif [ "$op_limpa" == "3" ]; then
-                    echo ""
-                    read -p "Digite o caminho da pasta para excluir TUDO: " limpadir
-                    if [ -d "$limpadir" ]; then
-                        echo "[SISTEMA] Limpando mídias em $limpadir..."
-                        rm -f "$limpadir"/*.mp4 "$limpadir"/*.mp3 "$limpadir"/*.webm "$limpadir"/*.m4a 2>/dev/null
-                        echo "[OK] Limpeza completa concluída."
-                    else
-                        echo "[!] A pasta não existe."
-                    fi
-                    read -p "Pressione ENTER para continuar..." dummy
-                elif [ "$op_limpa" == "4" ]; then
-                    echo ""
-                    echo "[SISTEMA] --- DESINSTALAÇÃO ---"
-                    echo "[INFO] Este processo removerá o yt-dlp e tentará remover o FFmpeg."
-                    read -p "Tem certeza? (S/N): " confirma
-                    if [[ ! "$confirma" =~ ^[SsYy] ]]; then continue; fi
-                    
-                    if [ -f "/usr/local/bin/yt-dlp" ]; then
-                        echo "[SISTEMA] Apagando yt-dlp de /usr/local/bin..."
-                        sudo rm -f /usr/local/bin/yt-dlp
-                        echo "[OK] yt-dlp removido."
-                    fi
-
-                    echo "[SISTEMA] Removendo pacotes de mídia..."
-                    if [[ "$OSTYPE" == "linux-gnu"* ]]; then
-                        sudo apt-get remove -y ffmpeg -qq 2>/dev/null
-                        sudo apt-get autoremove -y -qq 2>/dev/null
-                    elif [[ "$OSTYPE" == "darwin"* ]]; then
-                        brew uninstall ffmpeg -q 2>/dev/null
-                    fi
-                    echo "[OK] Tentativa de remoção concluída."
-                    read -p "Pressione ENTER para continuar..." dummy
-                elif [ "$op_limpa" == "5" ]; then
-                    break
+                default_dir="${SAVED_OUTDIR:-$PWD}"
+                read -r -p "Pasta para limpar [ENTER = $default_dir]: " limpadir
+                limpadir="${limpadir:-$default_dir}"
+                if [ ! -d "$limpadir" ]; then
+                    echo "[!] A pasta nao existe: $limpadir"
+                    read -r -p "Pressione ENTER para continuar..." _
+                    continue
                 fi
+
+                case "$op_limpa" in
+                    1) cleanup_files_bash "$limpadir" "*.mp4" "*.webm" "*.mkv" ;;
+                    2) cleanup_files_bash "$limpadir" "*.mp3" "*.m4a" "*.opus" "*.flac" "*.wav" ;;
+                    3) cleanup_files_bash "$limpadir" "*.part" "*.ytdl" "*.f[0-9]*.mp4" "*.f[0-9]*.webm" ;;
+                    4) cleanup_files_bash "$limpadir" "*.mp4" "*.webm" "*.mkv" "*.mp3" "*.m4a" "*.opus" "*.flac" "*.wav" "*.part" "*.ytdl" ;;
+                    *) echo "[!] Opcao invalida." ;;
+                esac
+                read -r -p "Pressione ENTER para continuar..." _
             done
             ;;
         3)
             while true; do
                 clear
                 echo "=================================================="
-                echo "             CONFIGURAÇÕES DE DOWNLOAD"
+                echo "             CONFIGURACOES DE DOWNLOAD"
                 echo "=================================================="
                 echo "[1] SponsorBlock (Pular Intros): [$OPT_SPONSOR]"
                 echo "[2] Legendas (Baixar e Embutir): [$OPT_SUBS]"
-                echo "[3] Metadados e Capa:            [$OPT_METADATA]"
-                echo "[4] Resetar Pasta e Preferencias"
-                echo "[5] Voltar ao Menu Principal"
+                echo "[3] Legendas Automaticas (YT):   [$OPT_AUTO_SUBS]"
+                echo "[4] Metadados e Capa:            [$OPT_METADATA]"
+                echo "[5] Resetar Pasta e Preferencias"
+                echo "[6] Voltar ao Menu Principal"
                 echo ""
-                read -p "Escolha uma opção para alternar (1-5): " op_conf
-                if [ "$op_conf" == "1" ]; then
-                    if [ "$OPT_SPONSOR" == "S" ]; then OPT_SPONSOR="N"; else OPT_SPONSOR="S"; fi
-                elif [ "$op_conf" == "2" ]; then
-                    if [ "$OPT_SUBS" == "S" ]; then OPT_SUBS="N"; else OPT_SUBS="S"; fi
-                elif [ "$op_conf" == "3" ]; then
-                    if [ "$OPT_METADATA" == "S" ]; then OPT_METADATA="N"; else OPT_METADATA="S"; fi
-                elif [ "$op_conf" == "4" ]; then
-                    SAVED_OUTDIR=""
-                    SAVED_PLAYLIST=""
-                    echo "[OK] Configurações resetadas."
-                    sleep 1
-                elif [ "$op_conf" == "5" ]; then
-                    break
-                fi
+                read -r -p "Escolha uma opcao (1-6): " op_conf
+                case "$op_conf" in
+                    1) [ "$OPT_SPONSOR" == "S" ] && OPT_SPONSOR="N" || OPT_SPONSOR="S" ;;
+                    2) [ "$OPT_SUBS" == "S" ] && OPT_SUBS="N" || OPT_SUBS="S" ;;
+                    3) [ "$OPT_AUTO_SUBS" == "S" ] && OPT_AUTO_SUBS="N" || OPT_AUTO_SUBS="S" ;;
+                    4) [ "$OPT_METADATA" == "S" ] && OPT_METADATA="N" || OPT_METADATA="S" ;;
+                    5) SAVED_OUTDIR=""; SAVED_PLAYLIST=""; echo "[OK] Resetado."; sleep 1 ;;
+                    6) break ;;
+                esac
             done
             ;;
         4)
             clear
-            echo "--- GERENCIAR DEPENDÊNCIAS ---"
-            
-            # Verificação de yt-dlp
-            if command -v yt-dlp &> /dev/null; then
-                echo "[OK] yt-dlp: Instalado ($(yt-dlp --version))"
+            echo "--- GERENCIAR DEPENDENCIAS ---"
+            resolve_ytdlp_bash
+            if [ -n "$YTDLP_EXEC" ]; then
+                echo "[OK] yt-dlp: $("$YTDLP_EXEC" --version 2>/dev/null) ($YTDLP_EXEC)"
             else
-                echo "[!] yt-dlp: NÃO ENCONTRADO"
+                echo "[!] yt-dlp: NAO ENCONTRADO"
             fi
-
-            # Verificação de FFmpeg
-            if command -v ffmpeg &> /dev/null; then
-                echo "[OK] FFmpeg: Instalado"
+            if command -v ffmpeg >/dev/null 2>&1; then
+                echo "[OK] FFmpeg: $(command -v ffmpeg)"
             else
-                echo "[!] FFmpeg: NÃO ENCONTRADO"
+                echo "[!] FFmpeg: NAO ENCONTRADO"
             fi
-
             echo ""
-            echo "[1] Instalar/Atualizar yt-dlp"
+            echo "[1] Instalar/Atualizar yt-dlp (/usr/local/bin)"
             echo "[2] Instalar FFmpeg"
             echo "[3] Voltar"
-            read -p "Escolha: " dep_op
-
+            read -r -p "Escolha: " dep_op
             if [ "$dep_op" == "1" ]; then
-                sudo curl -sL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
-                sudo chmod a+rx /usr/local/bin/yt-dlp
-                echo "[OK] yt-dlp processado."
+                sudo curl -fL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp" -o /usr/local/bin/yt-dlp && sudo chmod a+rx /usr/local/bin/yt-dlp
             elif [ "$dep_op" == "2" ]; then
-                if [[ "$OSTYPE" == "linux-gnu"* ]]; then
-                    sudo apt-get update -qq && sudo apt-get install -y ffmpeg -qq
-                elif [[ "$OSTYPE" == "darwin"* ]]; then
-                    brew install ffmpeg -q
-                fi
-                echo "[OK] FFmpeg processado."
+                install_ffmpeg_unix
             fi
-            read -p "Pressione ENTER para continuar..." dummy
+            read -r -p "Pressione ENTER para continuar..." _
             ;;
         5)
             clear
-            echo "[SISTEMA] Verificando atualizações para yt-dlp..."
-            YTDLP_EXEC="yt-dlp"
-            if [ -f "/usr/local/bin/yt-dlp" ]; then YTDLP_EXEC="/usr/local/bin/yt-dlp"; fi
-            sudo "$YTDLP_EXEC" -U
-            read -p "Pressione ENTER para continuar..." dummy
+            resolve_ytdlp_bash
+            if [ -z "$YTDLP_EXEC" ]; then
+                echo "[!] yt-dlp nao encontrado."
+            else
+                echo "[SISTEMA] Atualizando $YTDLP_EXEC..."
+                "$YTDLP_EXEC" -U || sudo "$YTDLP_EXEC" -U
+            fi
+            read -r -p "Pressione ENTER para continuar..." _
             ;;
         6)
             echo "Encerrando..."
             exit 0
             ;;
         *)
-            echo "Opção inválida."
+            echo "Opcao invalida."
             sleep 1
             ;;
     esac
@@ -345,22 +377,24 @@ done
 exit 0
 
 :BATCH
-setlocal enabledelayedexpansion
+setlocal DisableDelayedExpansion
 chcp 65001 >nul 2>&1
-if not defined OPT_SPONSOR set "OPT_SPONSOR=N"
-if not defined OPT_SUBS set "OPT_SUBS=N"
-if not defined OPT_METADATA set "OPT_METADATA=S"
-if not defined SAVED_OUTDIR set "SAVED_OUTDIR="
-if not defined SAVED_PLAYLIST set "SAVED_PLAYLIST="
+set "SCRIPT_DIR=%~dp0"
+set "OPT_SPONSOR=N"
+set "OPT_SUBS=N"
+set "OPT_AUTO_SUBS=N"
+set "OPT_METADATA=S"
+set "SAVED_OUTDIR="
 
 :menu_principal
 cls
 echo ==================================================
-echo           DOWNLOADER DE VIDEOS (YT-DLP)           
+echo        DOWNLOADER DE VIDEOS (YT-DLP CLI)          
 echo ==================================================
+echo  (Dica: para a versao Desktop completa, use o app Tauri)
 echo.
 echo [1] Baixar Videos / Musicas
-echo [2] Limpeza (Apagar Midias ou Desinstalar)
+echo [2] Limpeza Segura (Previa + Confirmacao)
 echo [3] Configuracoes (SponsorBlock, Legendas, etc.)
 echo [4] Gerenciar Dependencias (yt-dlp, FFmpeg)
 echo [5] Atualizar yt-dlp
@@ -368,62 +402,70 @@ echo [6] Sair
 echo.
 set "opcao="
 set /p "opcao=Escolha uma opcao (1-6): "
-
 if not defined opcao goto menu_principal
-set "opcao=!opcao:"=!"
-
-if "!opcao!"=="1" goto baixar_midia
-if "!opcao!"=="2" goto menu_limpeza
-if "!opcao!"=="3" goto menu_config
-if "!opcao!"=="4" goto menu_deps
-if "!opcao!"=="5" goto atualizar_ytdlp
-if "!opcao!"=="6" exit /b
+if "%opcao%"=="1" goto baixar_midia
+if "%opcao%"=="2" goto menu_limpeza
+if "%opcao%"=="3" goto menu_config
+if "%opcao%"=="4" goto menu_deps
+if "%opcao%"=="5" goto atualizar_ytdlp
+if "%opcao%"=="6" exit /b 0
 goto menu_principal
 
 :baixar_midia
 cls
 echo --- AREA DE DOWNLOAD ---
-call :check_internet
-if errorlevel 1 (
-    echo [!] Sem conexao com a internet.
+call :resolve_tools
+if not defined YTDLP_BIN (
+    echo [!] yt-dlp nao encontrado.
+    set "inst="
+    set /p "inst=Baixar yt-dlp.exe para a pasta do script agora? (S/N): "
+    if /i "%inst%"=="S" (
+        curl -fL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -o "%SCRIPT_DIR%yt-dlp.exe"
+        call :resolve_tools
+    )
+)
+if not defined YTDLP_BIN (
+    echo [!] yt-dlp indisponivel.
     pause
     goto menu_principal
 )
+echo [OK] yt-dlp: %YTDLP_BIN%
 
-echo [SISTEMA] Iniciando diagnostico do ambiente...
-call :check_dependencies
-if errorlevel 1 (
-    echo [!] Erro ao verificar dependencias.
-    pause
-    goto menu_principal
+if defined FFMPEG_PATH (
+    echo [OK] FFmpeg: %FFMPEG_PATH%
+) else (
+    echo [!] FFmpeg nao encontrado. Videos MP4/MP3 podem precisar do FFmpeg.
+    set "instf="
+    set /p "instf=Instalar FFmpeg via WinGet? (S/N): "
+    if /i "%instf%"=="S" (
+        winget install --id=Gyan.FFmpeg -e --accept-package-agreements --accept-source-agreements
+        call :resolve_tools
+    )
 )
 
 echo.
 if not defined SAVED_OUTDIR (
-    echo [DICA] Deixe em branco para abrir o seletor visual de pastas.
+    echo [DICA] Deixe em branco para abrir o seletor de pastas.
     set "outdir="
-    set /p "outdir=Onde deseja salvar os arquivos? (ou ENTER para abrir seletor): "
+    set /p "outdir=Onde deseja salvar os arquivos? (ou ENTER para seletor): "
     if not defined outdir (
-        echo [SISTEMA] Abrindo seletor de pastas...
-        for /f "usebackq delims=" %%I in (`powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Selecione a pasta para salvar os downloads'; if($f.ShowDialog() -eq 'OK'){ $f.SelectedPath }"`) do set "outdir=%%I"
+        for /f "usebackq delims=" %%I in (`powershell -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Selecione a pasta para salvar os downloads'; $f.ShowNewFolderButton = $true; $top = New-Object System.Windows.Forms.Form; $top.TopMost = $true; if($f.ShowDialog($top) -eq 'OK'){ $f.SelectedPath }"`) do set "outdir=%%I"
     )
     if not defined outdir (
-        echo [!] Nenhuma pasta selecionada ou caminho invalido.
+        echo [!] Nenhuma pasta selecionada.
         pause
         goto menu_principal
     )
-    set "SAVED_OUTDIR=!outdir!"
+    set "SAVED_OUTDIR=%outdir%"
 ) else (
-    set "outdir=!SAVED_OUTDIR!"
-    echo [SISTEMA] Pasta de destino: !outdir!
+    set "outdir=%SAVED_OUTDIR%"
+    echo [SISTEMA] Pasta de destino: %outdir%
 )
-set "outdir=!outdir:"=!"
 
-if not exist "!outdir!" (
-    echo [SISTEMA] Criando pasta: !outdir!
-    mkdir "!outdir!" 2>nul
-    if not exist "!outdir!" (
-        echo [!] Nao foi possivel criar a pasta.
+if not exist "%outdir%" (
+    mkdir "%outdir%" 2>nul
+    if not exist "%outdir%" (
+        echo [!] Nao foi possivel criar a pasta: %outdir%
         pause
         goto menu_principal
     )
@@ -437,203 +479,134 @@ if not defined url (
     pause
     goto menu_principal
 )
-set "url=!url:"=!"
 
-set "EXTRA_ARGS="
+rem Detecta playlist com PowerShell sem usar pipe cmd (evita quebra com '&' na URL)
 set "IS_PL_LINK=N"
-echo "!url!" | findstr /i "list= /playlist?" >nul
+set "CHECK_URL=%url%"
+powershell -NoProfile -Command "$u=$env:CHECK_URL; if($u -match 'list=|/playlist\?'){ exit 0 } else { exit 1 }"
 if not errorlevel 1 set "IS_PL_LINK=S"
 
-if "!IS_PL_LINK!"=="S" (
-    if not defined SAVED_PLAYLIST (
-        echo.
-        echo [?] O link parece ser uma playlist.
-        echo [1] Baixar tudo (Playlist completa)
-        echo [2] Apenas o video do link
-        set "pl_choice="
-        set /p "pl_choice=Escolha (1/2): "
-        if not defined pl_choice set "pl_choice=2"
-        set "SAVED_PLAYLIST=!pl_choice!"
-    )
-    
-    if "!SAVED_PLAYLIST!"=="1" (
-        set EXTRA_ARGS=!EXTRA_ARGS! --yes-playlist
-    ) else (
-        set EXTRA_ARGS=!EXTRA_ARGS! --no-playlist
-    )
-) else (
-    set EXTRA_ARGS=!EXTRA_ARGS! --no-playlist
+set "PL_ARG=--no-playlist"
+if "%IS_PL_LINK%"=="S" (
+    echo.
+    echo [?] O link parece ser uma playlist.
+    echo [1] Baixar tudo (Playlist completa)
+    echo [2] Apenas o video do link
+    set "pl_choice="
+    set /p "pl_choice=Escolha (1/2): "
+    if "%pl_choice%"=="1" set "PL_ARG=--yes-playlist"
 )
 
 echo.
-echo [1] Melhor Qualidade (Video + Audio - MP4)
-echo [2] Melhor Qualidade (Somente Video)
+echo [1] MP4 Compativel (H.264/AAC - recomendado)
+echo [2] Qualidade Maxima Original (4K / MKV)
 echo [3] Qualidade Media / Leve (Ate 720p - MP4)
 echo [4] Apenas Audio (MP3)
+echo [5] Somente Video
 set "qual="
-set /p "qual=Sua escolha (1/2/3/4): "
-if not defined qual goto menu_principal
-set "qual=!qual:"=!"
+set /p "qual=Sua escolha (1-5): "
 
 set "FORMAT="
-
-if "!qual!"=="1" (
-    set "FORMAT=bestvideo+bestaudio/best"
-    set EXTRA_ARGS=!EXTRA_ARGS! --merge-output-format mp4
-) else (
-    if "!qual!"=="2" (
-        set "FORMAT=bestvideo"
+set "EXTRA_ARGS=%PL_ARG% --restrict-filenames --remote-components ejs:github"
+if defined JS_RUNTIME_ARG set "EXTRA_ARGS=%EXTRA_ARGS% --js-runtimes %JS_RUNTIME_ARG%"
+if "%qual%"=="1" (
+    if defined FFMPEG_PATH (
+        set "FORMAT=bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[ext=mp4]/bv*+ba/b"
+        set "EXTRA_ARGS=%EXTRA_ARGS% -S ext:mp4:m4a,vcodec:h264,acodec:m4a --merge-output-format mp4"
     ) else (
-        if "!qual!"=="3" (
-            set "FORMAT=bestvideo[height<=720]+bestaudio/best[height<=720]/best"
-            set EXTRA_ARGS=!EXTRA_ARGS! --merge-output-format mp4
-        ) else (
-            if "!qual!"=="4" (
-                set "FORMAT=ba/b"
-                set EXTRA_ARGS=!EXTRA_ARGS! --extract-audio --audio-format mp3 --audio-quality 0
-            ) else (
-                echo [!] Opcao invalida.
-                pause
-                goto menu_principal
-            )
-        )
+        set "FORMAT=b[ext=mp4]/best"
     )
-)
-
-if "!OPT_SPONSOR!"=="S" set EXTRA_ARGS=!EXTRA_ARGS! --sponsorblock-remove all
-if "!OPT_SUBS!"=="S" set EXTRA_ARGS=!EXTRA_ARGS! --write-subs --embed-subs --sub-langs "pt,en.*"
-if "!OPT_METADATA!"=="S" set EXTRA_ARGS=!EXTRA_ARGS! --add-metadata --embed-thumbnail
-
-set EXTRA_ARGS=!EXTRA_ARGS! --restrict-filenames
-
-echo.
-echo =================================
-echo Preparando download...
-echo =================================
-echo.
-
-if not exist "!YTDLP_BIN!" (
-    set "YTDLP_BIN=yt-dlp"
-)
-
-set "FFMPEG_ARG="
-if defined FFMPEG_PATH (
-    set "FFMPEG_ARG=--ffmpeg-location "!FFMPEG_PATH!""
+) else if "%qual%"=="2" (
+    if defined FFMPEG_PATH (
+        set "FORMAT=bestvideo+bestaudio/best"
+        set "EXTRA_ARGS=%EXTRA_ARGS% --merge-output-format mkv"
+    ) else (
+        set "FORMAT=best"
+    )
+) else if "%qual%"=="3" (
+    if defined FFMPEG_PATH (
+        set "FORMAT=bv*[height<=720][vcodec^=avc1]+ba[acodec^=mp4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b[height<=720]/b"
+        set "EXTRA_ARGS=%EXTRA_ARGS% --merge-output-format mp4"
+    ) else (
+        set "FORMAT=b[height<=720]/best"
+    )
+) else if "%qual%"=="4" (
+    set "FORMAT=bestaudio/best"
+    if defined FFMPEG_PATH (
+        set "EXTRA_ARGS=%EXTRA_ARGS% --extract-audio --audio-format mp3 --audio-quality 0"
+    ) else (
+        echo [!] FFmpeg ausente: baixando audio original sem conversao MP3.
+    )
+) else if "%qual%"=="5" (
+    set "FORMAT=bestvideo"
 ) else (
-    rem Fallback para combined format se ffmpeg nao for encontrado
-    if "!qual!"=="1" set "FORMAT=best"
-    if "!qual!"=="3" set "FORMAT=best[height<=720]"
+    echo [!] Opcao invalida.
+    pause
+    goto menu_principal
 )
 
-"!YTDLP_BIN!" -f "!FORMAT!" !EXTRA_ARGS! !FFMPEG_ARG! -o "!outdir!\%%(uploader)s - %%(title).150B.%%(ext)s" --ignore-errors "!url!"
+if "%OPT_SPONSOR%"=="S" set "EXTRA_ARGS=%EXTRA_ARGS% --sponsorblock-remove all"
+if "%OPT_SUBS%"=="S" set "EXTRA_ARGS=%EXTRA_ARGS% --write-subs --embed-subs --sub-langs pt,en.*"
+if "%OPT_SUBS%"=="S" if "%OPT_AUTO_SUBS%"=="S" set "EXTRA_ARGS=%EXTRA_ARGS% --write-auto-subs"
+if "%OPT_METADATA%"=="S" set "EXTRA_ARGS=%EXTRA_ARGS% --add-metadata --embed-thumbnail"
+
+echo.
+echo =================================
+echo Iniciando download...
+echo =================================
+echo.
+
+if defined FFMPEG_PATH (
+    "%YTDLP_BIN%" -f "%FORMAT%" %EXTRA_ARGS% --ffmpeg-location "%FFMPEG_PATH%" -o "%outdir%\%%(uploader,channel,extractor)s - %%(title).150B.%%(ext)s" -- "%url%"
+) else (
+    "%YTDLP_BIN%" -f "%FORMAT%" %EXTRA_ARGS% -o "%outdir%\%%(uploader,channel,extractor)s - %%(title).150B.%%(ext)s" -- "%url%"
+)
 
 if errorlevel 1 (
     echo.
-    echo ======================================
-    echo ERRO AO BAIXAR O VIDEO
-    echo ======================================
-    pause
+    echo [!] ERRO AO BAIXAR O VIDEO (exit code: %errorlevel%)
 ) else (
     echo.
-    echo [V] Download concluido!
-    pause
+    echo [OK] Download concluido!
 )
+pause
 goto menu_principal
 
 :menu_limpeza
 cls
 echo ==================================================
-echo        AREA DE LIMPEZA E DESINSTALACAO
+echo        AREA DE LIMPEZA SEGURA
 echo ==================================================
-echo [1] Limpar APENAS Videos (.mp4, .webm)
-echo [2] Limpar APENAS Audios (.mp3, .m4a)
-echo [3] Limpar TUDO (Videos + Audios)
-echo [4] Desinstalar Ferramentas (yt-dlp, FFmpeg)
+echo [1] Limpar APENAS Videos (.mp4, .webm, .mkv)
+echo [2] Limpar APENAS Audios (.mp3, .m4a, .opus, .flac)
+echo [3] Limpar Temporarios Quebrados (.part, .ytdl)
+echo [4] Limpar TODAS as Midias + Temporarios
 echo [5] Voltar ao Menu Principal
 echo.
 set "op_limpa="
 set /p "op_limpa=Escolha uma opcao (1-5): "
-if not defined op_limpa goto menu_limpeza
-set "op_limpa=!op_limpa:"=!"
+if "%op_limpa%"=="5" goto menu_principal
 
-if "!op_limpa!"=="1" goto limpar_videos
-if "!op_limpa!"=="2" goto limpar_audios
-if "!op_limpa!"=="3" goto limpar_tudo
-if "!op_limpa!"=="4" goto desinstalar_ferramentas
-if "!op_limpa!"=="5" goto menu_principal
-goto menu_limpeza
+set "CLEAN_PATTERNS="
+if "%op_limpa%"=="1" set "CLEAN_PATTERNS=*.mp4,*.webm,*.mkv"
+if "%op_limpa%"=="2" set "CLEAN_PATTERNS=*.mp3,*.m4a,*.opus,*.flac,*.wav"
+if "%op_limpa%"=="3" set "CLEAN_PATTERNS=*.part,*.ytdl"
+if "%op_limpa%"=="4" set "CLEAN_PATTERNS=*.mp4,*.webm,*.mkv,*.mp3,*.m4a,*.opus,*.flac,*.wav,*.part,*.ytdl"
+if not defined CLEAN_PATTERNS goto menu_limpeza
 
-:limpar_videos
-echo.
+set "default_dir=%SAVED_OUTDIR%"
+if not defined default_dir set "default_dir=%CD%"
 set "limpadir="
-set /p "limpadir=Digite o caminho da pasta: "
-if not defined limpadir goto menu_limpeza
-set "limpadir=!limpadir:"=!"
-if exist "!limpadir!" (
-    del /q "!limpadir!\*.mp4" 2>nul
-    del /q "!limpadir!\*.webm" 2>nul
-    echo [OK] Limpeza concluida.
-) else (
-    echo [!] A pasta nao existe.
+set /p "limpadir=Pasta para limpar [ENTER = %default_dir%]: "
+if not defined limpadir set "limpadir=%default_dir%"
+if not exist "%limpadir%" (
+    echo [!] A pasta nao existe: %limpadir%
+    pause
+    goto menu_limpeza
 )
-pause
-goto menu_limpeza
 
-:limpar_audios
-echo.
-set "limpadir="
-set /p "limpadir=Digite o caminho da pasta: "
-if not defined limpadir goto menu_limpeza
-set "limpadir=!limpadir:"=!"
-if exist "!limpadir!" (
-    del /q "!limpadir!\*.mp3" 2>nul
-    del /q "!limpadir!\*.m4a" 2>nul
-    echo [OK] Limpeza concluida.
-) else (
-    echo [!] A pasta nao existe.
-)
-pause
-goto menu_limpeza
-
-:limpar_tudo
-echo.
-set "limpadir="
-set /p "limpadir=Digite o caminho da pasta: "
-if not defined limpadir goto menu_limpeza
-set "limpadir=!limpadir:"=!"
-if exist "!limpadir!" (
-    del /q "!limpadir!\*.mp4" 2>nul
-    del /q "!limpadir!\*.mp3" 2>nul
-    del /q "!limpadir!\*.webm" 2>nul
-    del /q "!limpadir!\*.m4a" 2>nul
-    echo [OK] Limpeza completa concluida.
-) else (
-    echo [!] A pasta nao existe.
-)
-pause
-goto menu_limpeza
-
-:desinstalar_ferramentas
-echo.
-echo [SISTEMA] --- DESINSTALACAO ---
-set /p "confirma=Tem certeza? (S/N): "
-if not defined confirma goto menu_limpeza
-set "confirma=!confirma:"=!"
-if /i not "!confirma!"=="S" goto menu_limpeza
-
-if exist "yt-dlp.exe" (
-    del /q yt-dlp.exe
-    echo [OK] yt-dlp removido.
-)
-where winget >nul 2>nul
-if not errorlevel 1 (
-    echo [AVISO] Uma janela do Windows (UAC) pode aparecer.
-    cmd /c "winget uninstall --id=Gyan.FFmpeg --silent" || cmd /c "winget uninstall --id=Gyan.FFmpeg"
-) else (
-    echo [!] 'winget' nao encontrado. Nao foi possivel desinstalar o FFmpeg automaticamente.
-)
-echo.
-echo [SISTEMA] Processo de limpeza/desinstalacao concluido.
+set "CLEAN_DIR=%limpadir%"
+powershell -NoProfile -Command "$d=$env:CLEAN_DIR; $pats=$env:CLEAN_PATTERNS -split ','; $files=Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue | Where-Object { $n=$_.Name; ($pats | Where-Object { $n -like $_ }).Count -gt 0 }; if(!$files){ Write-Host '[INFO] Nenhum arquivo correspondente encontrado.'; exit 0 }; $mb=[math]::Round((($files | Measure-Object Length -Sum).Sum / 1MB), 2); Write-Host ('[PREVIA] ' + $files.Count + ' arquivo(s) (' + $mb + ' MB):'); $files | Select-Object -First 15 | ForEach-Object { Write-Host ('  - ' + $_.Name) }; $ans = Read-Host 'Enviar para a Lixeira do Windows? (S/N)'; if($ans -match '^[SsYy]$'){ Add-Type -AssemblyName Microsoft.VisualBasic; foreach($f in $files){ [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($f.FullName,'OnlyErrorDialogs','SendToRecycleBin') }; Write-Host '[OK] Arquivos enviados para a Lixeira.' } else { Write-Host '[INFO] Limpeza cancelada.' }"
 pause
 goto menu_limpeza
 
@@ -642,30 +615,34 @@ cls
 echo ==================================================
 echo             CONFIGURACOES DE DOWNLOAD
 echo ==================================================
-echo [1] SponsorBlock (Pular Intros/Sponsors): [!OPT_SPONSOR!]
-echo [2] Legendas (Baixar e Embutir pt/en):    [!OPT_SUBS!]
-echo [3] Metadados e Capa (Thumbnails):       [!OPT_METADATA!]
-echo [4] Resetar Pasta e Preferencias
-echo [5] Voltar
+echo [1] SponsorBlock (Pular Intros/Sponsors): [%OPT_SPONSOR%]
+echo [2] Legendas (Baixar e Embutir pt/en):    [%OPT_SUBS%]
+echo [3] Legendas Automaticas (YouTube):       [%OPT_AUTO_SUBS%]
+echo [4] Metadados e Capa (Thumbnails):        [%OPT_METADATA%]
+echo [5] Resetar Pasta Salva
+echo [6] Voltar
 echo.
 set "opc="
-set /p "opc=Escolha uma opcao para alternar (1-5): "
-if "!opc!"=="1" (
-    if "!OPT_SPONSOR!"=="S" (set "OPT_SPONSOR=N") else (set "OPT_SPONSOR=S")
+set /p "opc=Escolha uma opcao (1-6): "
+if "%opc%"=="1" (
+    if "%OPT_SPONSOR%"=="S" (set "OPT_SPONSOR=N") else (set "OPT_SPONSOR=S")
     goto menu_config
 )
-if "!opc!"=="2" (
-    if "!OPT_SUBS!"=="S" (set "OPT_SUBS=N") else (set "OPT_SUBS=S")
+if "%opc%"=="2" (
+    if "%OPT_SUBS%"=="S" (set "OPT_SUBS=N") else (set "OPT_SUBS=S")
     goto menu_config
 )
-if "!opc!"=="3" (
-    if "!OPT_METADATA!"=="S" (set "OPT_METADATA=N") else (set "OPT_METADATA=S")
+if "%opc%"=="3" (
+    if "%OPT_AUTO_SUBS%"=="S" (set "OPT_AUTO_SUBS=N") else (set "OPT_AUTO_SUBS=S")
     goto menu_config
 )
-if "!opc!"=="4" (
+if "%opc%"=="4" (
+    if "%OPT_METADATA%"=="S" (set "OPT_METADATA=N") else (set "OPT_METADATA=S")
+    goto menu_config
+)
+if "%opc%"=="5" (
     set "SAVED_OUTDIR="
-    set "SAVED_PLAYLIST="
-    echo [OK] Configuracoes resetadas.
+    echo [OK] Pasta resetada.
     timeout /t 1 >nul
     goto menu_config
 )
@@ -673,51 +650,35 @@ goto menu_principal
 
 :menu_deps
 cls
+call :resolve_tools
 echo ==================================================
 echo             GERENCIAR DEPENDENCIAS
 echo ==================================================
 echo.
-
-set "YT_STATUS=[!] NAO ENCONTRADO"
-where yt-dlp >nul 2>nul
-if not errorlevel 1 (
-    for /f "tokens=*" %%v in ('yt-dlp --version') do set "YT_STATUS=[OK] Instalado (%%v)"
+if defined YTDLP_BIN (
+    for /f "tokens=*" %%v in ('"%YTDLP_BIN%" --version 2^>nul') do echo yt-dlp: [OK] %%v ^(%YTDLP_BIN%^)
 ) else (
-    if exist "yt-dlp.exe" (
-        for /f "tokens=*" %%v in ('.\yt-dlp.exe --version') do set "YT_STATUS=[OK] Local (%%v)"
-    )
+    echo yt-dlp: [!] NAO ENCONTRADO
 )
-
-set "FF_STATUS=[!] NAO ENCONTRADO"
-where ffmpeg >nul 2>nul
-if not errorlevel 1 (
-    set "FF_STATUS=[OK] Instalado"
+if defined FFMPEG_PATH (
+    echo FFmpeg: [OK] %FFMPEG_PATH%
 ) else (
-    if defined FFMPEG_PATH (
-        if exist "!FFMPEG_PATH!" set "FF_STATUS=[OK] Detectado em Path Custom"
-    )
+    echo FFmpeg: [!] NAO ENCONTRADO
 )
-
-echo yt-dlp: !YT_STATUS!
-echo FFmpeg: !FF_STATUS!
 echo.
-echo [1] Instalar/Atualizar yt-dlp (.exe local)
+echo [1] Instalar/Atualizar yt-dlp.exe local (%SCRIPT_DIR%yt-dlp.exe)
 echo [2] Instalar FFmpeg (via WinGet)
 echo [3] Voltar
 echo.
 set "dep_op="
 set /p "dep_op=Escolha: "
-
-if "!dep_op!"=="1" (
-    echo [SISTEMA] Baixando yt-dlp...
-    curl -sL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe -o yt-dlp.exe
-    echo [OK] yt-dlp.exe baixado/atualizado.
+if "%dep_op%"=="1" (
+    curl -fL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -o "%SCRIPT_DIR%yt-dlp.exe"
     pause
     goto menu_deps
 )
-if "!dep_op!"=="2" (
-    echo [SISTEMA] Tentando instalar FFmpeg via WinGet...
-    cmd /c "winget install --id=Gyan.FFmpeg -e --accept-package-agreements --accept-source-agreements"
+if "%dep_op%"=="2" (
+    winget install --id=Gyan.FFmpeg -e --accept-package-agreements --accept-source-agreements
     pause
     goto menu_deps
 )
@@ -725,61 +686,28 @@ goto menu_principal
 
 :atualizar_ytdlp
 cls
-echo [SISTEMA] Verificando atualizacoes para yt-dlp...
-if not exist "!YTDLP_BIN!" set "YTDLP_BIN=yt-dlp"
-call "!YTDLP_BIN!" -U
+call :resolve_tools
+if not defined YTDLP_BIN (
+    echo [!] yt-dlp nao encontrado. Use a opcao [4] para baixar.
+) else (
+    echo [SISTEMA] Atualizando %YTDLP_BIN%...
+    "%YTDLP_BIN%" -U
+)
 echo.
 pause
 goto menu_principal
 
-:check_internet
-ping -n 1 github.com >nul 2>&1
-if errorlevel 1 exit /b 1
-exit /b 0
-
-:check_dependencies
-where curl >nul 2>nul
-if errorlevel 1 exit /b 1
-
-set "FFMPEG_PATH="
-where ffmpeg >nul 2>nul
-if not errorlevel 1 (
-    for /f "tokens=*" %%i in ('where ffmpeg') do set "FFMPEG_PATH=%%i"
-)
-
-where yt-dlp >nul 2>nul
-if not errorlevel 1 (
-    set "YTDLP_BIN=yt-dlp"
+:resolve_tools
+set "YTDLP_BIN="
+if exist "%SCRIPT_DIR%yt-dlp.exe" (
+    set "YTDLP_BIN=%SCRIPT_DIR%yt-dlp.exe"
 ) else (
-    if exist "yt-dlp.exe" (
-        set "YTDLP_BIN=.\yt-dlp.exe"
-    ) else (
-        echo [!] yt-dlp nao encontrado.
-        set /p "inst=Baixar agora? (S/N): "
-        if /i "!inst!"=="S" (
-            curl -sL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe -o yt-dlp.exe
-            set "YTDLP_BIN=.\yt-dlp.exe"
-        ) else (
-            exit /b 1
-        )
-    )
+    for /f "delims=" %%i in ('where yt-dlp 2^>nul') do if not defined YTDLP_BIN set "YTDLP_BIN=%%i"
 )
-
-if not defined FFMPEG_PATH (
-    if exist "%LOCALAPPDATA%\Microsoft\WinGet\Links\ffmpeg.exe" (
-        set "FFMPEG_PATH=%LOCALAPPDATA%\Microsoft\WinGet\Links\ffmpeg.exe"
-        set "PATH=!PATH!;%LOCALAPPDATA%\Microsoft\WinGet\Links"
-    ) else (
-        echo [!] FFmpeg nao encontrado.
-        echo [INFO] Sem o FFmpeg, videos podem ser baixados sem som ou em baixa qualidade.
-        set /p "instf=Instalar FFmpeg via WinGet? (S/N): "
-        if /i "!instf!"=="S" (
-            cmd /c "winget install --id=Gyan.FFmpeg -e --accept-package-agreements --accept-source-agreements"
-            if exist "%LOCALAPPDATA%\Microsoft\WinGet\Links\ffmpeg.exe" (
-                set "FFMPEG_PATH=%LOCALAPPDATA%\Microsoft\WinGet\Links\ffmpeg.exe"
-                set "PATH=!PATH!;%LOCALAPPDATA%\Microsoft\WinGet\Links"
-            )
-        )
-    )
-)
+set "FFMPEG_PATH="
+for /f "delims=" %%i in ('where ffmpeg 2^>nul') do if not defined FFMPEG_PATH set "FFMPEG_PATH=%%i"
+if not defined FFMPEG_PATH if exist "%LOCALAPPDATA%\Microsoft\WinGet\Links\ffmpeg.exe" set "FFMPEG_PATH=%LOCALAPPDATA%\Microsoft\WinGet\Links\ffmpeg.exe"
+set "JS_RUNTIME_ARG="
+where deno >nul 2>nul && set "JS_RUNTIME_ARG=deno"
+if not defined JS_RUNTIME_ARG where node >nul 2>nul && set "JS_RUNTIME_ARG=node"
 exit /b 0

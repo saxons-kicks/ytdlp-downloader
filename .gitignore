@@ -13,20 +13,38 @@
 # Datasource local storage ignored files
 /dataSources/
 /dataSources.local.xml
-.idea
-.vscode
+.idea/
+.vscode/
+
+# Dependencies and build outputs
 node_modules/
 dist/
+release/
 vendor/
 cache/
-.*/
-*.min.*
-*.test.*
-*.spec.*
-*.bundle.*
-*.bundle-min.*
+src-tauri/target/
 *.log
 
+# Downloaded binaries and temporary test media
+yt-dlp
+yt-dlp.exe
+ffmpeg.exe
+ffprobe.exe
+test_merge.*
+*.mp4
+*.mkv
+*.webm
+*.mp3
+*.m4a
+*.opus
+*.flac
+*.wav
+*.part
+*.ytdl
 
-# Forge Workbench private local context (appended)
+# Forge Workbench private local context & local agent skill mirrors
 .forge-workbench/
+.agents/
+.claude/
+.openclaude/
+.junie/

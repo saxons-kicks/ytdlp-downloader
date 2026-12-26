@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Minimal least-privilege capability for PulseDL main window","local":true,"windows":["main"],"permissions":["core:default","core:event:default","core:window:allow-show","core:window:allow-hide","core:window:allow-set-focus"]}}
